@@ -1,0 +1,16 @@
+/.state/
+/.tools/
+/dist/
+/lan-steward
+/config.json
+.env*
+*.log
+*.local.json
+.DS_Store
+
+/gateway.env
+/steward.env
+/publisher-secrets/
+
+/meter/*.o
+/meter/lan-meter

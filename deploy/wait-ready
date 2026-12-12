@@ -1,0 +1,17 @@
+#!/bin/sh
+# ExecStartPost runs as the service user. Other processes' sockets do not count.
+set -eu
+: "${MAINPID:?missing systemd service PID}"
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    sockets=$(ss -H -4 -lnutp)
+    if printf '%s\n' "$sockets" | awk -v owner="pid=$MAINPID," '
+        index($0,owner) && $5 ~ /:1053$/ { dns[$1]=1 }
+        index($0,owner) && $1=="tcp" && $5=="127.0.0.1:8787" { console=1 }
+        END { exit !(dns["tcp"] && dns["udp"] && console) }
+    '; then
+        exit 0
+    fi
+    sleep 1
+done
+echo "LAN Steward did not bind the TCP and UDP DNS sockets and loopback console" >&2
+exit 1

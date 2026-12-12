@@ -1,0 +1,36 @@
+services:
+  steward:
+    image: ${STEWARD_IMAGE:-lan-steward:local}
+    build: .
+    pull_policy: ${STEWARD_PULL_POLICY:-never}
+    command: ["${STEWARD_MODE:-review}"]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:${STEWARD_CONSOLE_PORT:-8788}:8788"
+    environment:
+      STEWARD_CONSOLE_TRANSPORT: bridge
+      STEWARD_CONSOLE_PORT: "${STEWARD_CONSOLE_PORT:-8788}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    env_file:
+      - path: ./steward.env
+        required: false
+    volumes:
+      - state:/app/.state
+      - type: bind
+        source: ./publisher-secrets
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  state:

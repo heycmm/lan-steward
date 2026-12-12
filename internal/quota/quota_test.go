@@ -1,0 +1,120 @@
+package quota
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+func testPolicy() Policy {
+	return Policy{ID: "video", Clients: []string{"192.0.2.5", "192.0.2.6"}, Apps: []string{"Video", "Movie"},
+		DailySeconds: 90, SessionSeconds: 30, RestSeconds: 20, Clock: ClockElapsed, ThresholdBPS: 100, Enabled: true}
+}
+
+func TestElapsedWindowSurvivesIdleAndRestart(t *testing.T) {
+	p := testPolicy()
+	if err := Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	s := Sample(p, State{}, 1000, 0, true)
+	s = Sample(p, s, 1005, 499, true)
+	if s.Deadline != 0 || s.Used != 0 {
+		t.Fatal("low traffic started the session")
+	}
+	s = Sample(p, s, 1010, 500, true)
+	s = Sample(p, s, 1015, 0, true)
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored State
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
+	s = Restart(p, restored, 1027)
+	if s.Deadline != 1040 || s.SessionUsed != 17 || s.Used != 5 || s.LastSample != 0 || s.Gaps != 1 {
+		t.Fatalf("lost or overcharged elapsed window: %+v", s)
+	}
+	s = Sample(p, s, 1040, 0, false)
+	if !s.Pending || s.RestUntil != 0 || Reason(p, s, 1045) != "rest" {
+		t.Fatalf("unconfirmed break expired: %+v", s)
+	}
+	s = Confirm(p, s, 1050)
+	s = Confirm(p, s, 1060)
+	if s.RestUntil != 1070 || s.Pending {
+		t.Fatalf("break was shortened or extended: %+v", s)
+	}
+	s = Tick(p, s, 1070)
+	if s.Used != 5 || s.SessionUsed != 0 || Reason(p, s, 1070) != "" {
+		t.Fatalf("invalid release: %+v", s)
+	}
+}
+
+func TestTrafficSamplingSkipsGaps(t *testing.T) {
+	p := testPolicy()
+	p.DailySeconds, p.SessionSeconds, p.ThresholdBPS, p.Clock = 0, 10, 0, ClockTraffic
+	if err := Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	s := Sample(p, State{}, 1000, 800, true)
+	s = Sample(p, s, 1005, 0, true)
+	s = Sample(p, s, 1010, 500, true)
+	s = Sample(p, s, 1010, 500, true)
+	s = Sample(p, s, 1015, 500, false)
+	s = Sample(p, s, 1020, 500, false)
+	s = Sample(p, s, 1025, 500, true)
+	s = Sample(p, s, 1033, 500, true)
+	s = Sample(p, s, 1030, 500, true)
+	if s.Gaps != 3 || s.SessionUsed != 5 || s.Deadline != 0 || s.Pending {
+		t.Fatalf("gap or duplicate sample was charged: %+v", s)
+	}
+	s = Sample(p, s, 1035, 1, true)
+	if !s.Pending || Reason(p, s, 1035) != "rest" {
+		t.Fatal("active intervals did not accumulate")
+	}
+}
+
+func TestDailyAndRestCrossBeijingMidnight(t *testing.T) {
+	p := testPolicy()
+	p.DailySeconds, p.SessionSeconds, p.Clock = 10, 10, ClockTraffic
+	midnight := time.Date(2026, 5, 4, 16, 0, 0, 0, time.UTC).Unix()
+	s := Sample(p, State{}, midnight-15, 0, true)
+	s = Sample(p, s, midnight-10, 500, true)
+	s = Sample(p, s, midnight-5, 500, true)
+	s = Confirm(p, s, midnight-5)
+	if Reason(p, s, midnight-5) != "rest" {
+		t.Fatal("longer break must outlast the daily limit")
+	}
+	s = Tick(p, s, midnight)
+	if s.Used != 0 || s.RestUntil != midnight+15 || Reason(p, s, midnight+15) != "" {
+		t.Fatalf("cross-day break lost: %+v", s)
+	}
+
+	p.SessionSeconds, p.RestSeconds, p.Clock = 0, 0, ""
+	if err := Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	s = Sample(p, State{}, midnight-15, 0, true)
+	s = Sample(p, s, midnight-10, 500, true)
+	s = Sample(p, s, midnight-5, 500, true)
+	if Reason(p, s, midnight-1) != "daily" || Reason(p, s, midnight) != "" {
+		t.Fatal("daily limit did not expire at Beijing midnight")
+	}
+}
+
+func TestDisableFreezesAndRestIsIdempotent(t *testing.T) {
+	p := testPolicy()
+	s := Sample(p, State{}, 1000, 500, true)
+	off := p
+	off.Enabled = false
+	s = Reconfigure(p, off, s, 1010)
+	s = Reconfigure(off, p, s, 1110)
+	if s.SessionUsed != 10 || s.Deadline != 1130 {
+		t.Fatalf("pause changed remaining time: %+v", s)
+	}
+	s = Confirm(p, Rest(p, s, 1115), 1116)
+	s = Rest(p, s, 1117)
+	if s.RestUntil != 1136 || s.Pending {
+		t.Fatalf("manual rest was extended: %+v", s)
+	}
+}

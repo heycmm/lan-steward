@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LAN Steward · 网络监管</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header><nav>
+  <div class="brand"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="currentColor"/><g stroke="white" stroke-width="2.4" stroke-linecap="round"><path d="M9 10h3c8 0 5 16 12 16h3M9 26h3c4 0 5-6 6-8s3-8 6-8h3"/><circle cx="9" cy="10" r="1.7"/><circle cx="9" cy="26" r="1.7"/><circle cx="27" cy="10" r="1.7"/><circle cx="27" cy="26" r="1.7"/></g></svg>LAN Steward</div>
+  <div class="links"><button id="overview" aria-pressed="true">设备监管</button><button id="quotas" aria-pressed="false">使用配额</button><button id="directory" aria-pressed="false">应用目录</button><button id="approvals" aria-pressed="false">规则审阅</button><button id="updates" aria-pressed="false">规则更新</button></div>
+  <span class="tag" id="mode">连接中</span>
+</nav></header>
+<main>
+  <p id="error" role="alert" hidden></p>
+  <section id="home">
+    <div class="title"><div><h1>设备监管</h1><p id="context"></p></div>
+    <div class="inputs"><label>当前设备 <select id="device" aria-label="当前设备"></select></label><button id="reload" aria-label="刷新" title="刷新">↻</button></div></div>
+    <div class="route-line">
+      <p id="overview-route"></p>
+      <button id="manage-blocks">管理应用拦截</button>
+    </div>
+    <div class="grid">
+      <section class="panel traffic">
+        <div class="tall"><div><p>今日 DNS 查询</p><div><strong id="count">—</strong> 次</div></div><div class="end"><p>已拒绝</p><b id="denied">—</b> 次</div></div>
+        <div class="labels"><span>应用分类</span><span>查询次数</span><span>当前策略</span></div>
+        <div id="rows"></div>
+        <p class="note">统计从服务启动或当日零点开始。后台请求也会计入，无法据此判断使用时长。</p>
+      </section>
+      <aside>
+        <section class="panel review">
+          <div class="line"><h2 id="focus">分类审阅</h2><span class="tag" id="source"></span></div>
+          <p id="reason" aria-live="polite"></p>
+          <div id="apps"></div>
+          <button id="review" class="primary">审阅策略</button>
+          <button id="ai" hidden>请 AI 分析分类统计</button>
+          <p class="note" id="explain"></p>
+        </section>
+        <section class="panel test">
+          <h2>规则试算</h2><p>只在本地查规则，不发起网络访问。</p>
+          <form id="probe"><input id="domain" aria-label="要试算的域名" value="www.bilibili.com" maxlength="253" autocomplete="off" required><button>试算</button></form>
+          <output id="answer" aria-live="polite"></output>
+        </section>
+      </aside>
+    </div>
+  </section>
+  <section id="quotas-panel" hidden>
+    <div class="title">
+      <div><h1>使用配额</h1><p>同一条配额中的应用共享每日总额和分段休息。</p></div>
+      <div class="inputs"><button id="refresh-quotas">刷新</button><button class="primary" id="new-quota" disabled>新增配额</button></div>
+    </div>
+    <section class="panel quota-health" aria-label="流量采样状态">
+      <div class="line"><span class="tag" id="quota-meter">读取中</span><p id="quota-sampled"></p></div>
+      <p id="quota-mode"></p>
+      <p id="quota-warning" class="warning"></p>
+    </section>
+    <p id="quota-message" role="status"></p>
+    <p id="quota-error" role="alert" class="warning"></p>
+    <div id="quota-list"></div>
+    <p class="note">每日用时按北京时间零点清零。按应用流量估算活跃时间，可能包含后台活动。DNS 查询次数不计入用时。</p>
+  </section>
+  <section id="library" hidden>
+    <div class="title"><div><h1>应用目录</h1><p id="coverage"></p></div>
+      <div class="inputs"><label>当前设备 <select id="target" aria-label="拦截设备"></select></label><button id="reload-catalog" aria-label="刷新目录" title="刷新目录">↻</button></div>
+    </div>
+    <div class="route-line"><p id="path"></p><span class="tag" id="durability"></span></div>
+    <section class="panel list">
+      <div class="filters"><input id="search" type="search" placeholder="搜索名称、AppID 或域名" aria-label="检索应用"><select aria-label="应用分类" id="category"></select><label><input type="checkbox" id="only"> 仅可执行</label><label><input type="checkbox" id="blocked-only"><span id="blocked-count">已拦截</span></label></div>
+      <p id="origin" class="note"></p>
+      <p id="block-receipt" role="status"></p>
+      <table><thead><tr><th>应用协议</th><th>分类</th><th>域名规则</th><th>前置拦截</th></tr></thead><tbody id="entries"></tbody></table>
+      <div class="line paging"><span id="pages" aria-live="polite"></span><div><button id="prev">上一页</button> <button id="next">下一页</button></div></div>
+    </section>
+  </section>
+  <section id="inbox" hidden>
+    <div class="title"><div><h1>规则审阅</h1><p id="review-source"></p></div>
+      <button id="collect" class="primary">读取候选</button>
+    </div>
+    <section class="panel">
+      <div class="line switcher">
+        <div class="links"><button id="pending" aria-pressed="true">待审阅</button><button id="approved" aria-pressed="false">已批准</button></div>
+        <input type="search" id="find-rule" placeholder="搜索应用或域名" aria-label="搜索候选和已批准规则">
+      </div>
+      <p id="batch-detail"></p>
+      <p id="receipt" role="status"></p>
+      <div id="matches"></div>
+      <p class="note">只采用重复出现且应用归属唯一的完整主机名。共享域名仍可能误判，请逐条核对。批准映射不会自动暂停上网。</p>
+    </section>
+  </section>
+  <section id="updates-panel" hidden>
+    <div class="title">
+      <div><h1>规则更新</h1><p class="instance">管理整个 Docker 实例 · 所有时间均为北京时间</p></div>
+      <button id="refresh-updates">刷新状态</button>
+    </div>
+    <section class="panel" aria-label="规则更新任务">
+      <p id="updates-source">正在读取规则版本…</p>
+      <p id="updates-readonly" hidden>当前模式仅供查看。请在 Docker 主机运行 <code>sh start.sh review</code> 或 <code>sh start.sh gateway</code> 后管理这些任务。</p>
+      <p id="updates-error" role="alert" hidden></p>
+      <div id="jobs"></div>
+      <p class="note">修改开关或时间后请保存设置。立即运行只执行一次，不改变定时计划。凭据只在 Docker 主机配置。</p>
+    </section>
+  </section>
+</main>
+<template id="job-template">
+  <section class="job">
+    <div class="job-info">
+      <div class="line"><h2></h2><span class="tag" data-part="status"></span></div>
+      <p data-part="description"></p>
+      <p class="warning" data-part="reason"></p>
+    </div>
+    <form class="job-controls">
+      <label class="toggle"><input type="checkbox" role="switch" data-part="enabled"><span>每日定时</span></label>
+      <label><span class="sr">北京时间</span><input type="time" data-part="time" step="60" required></label>
+      <button type="submit" data-part="save" class="primary">保存设置</button>
+      <button type="button" data-part="run">立即运行</button>
+    </form>
+    <div class="job-details">
+      <p class="job-dates"><span data-part="last"></span><span data-part="next"></span></p>
+      <p data-part="message" role="status"></p>
+      <p data-part="receipt" role="status"></p>
+    </div>
+  </section>
+</template>
+<template id="quota-card">
+  <article class="panel quota-card">
+    <div class="line"><h2></h2><span class="tag" data-field="status"></span></div>
+    <p data-field="apps"></p>
+    <div class="quota-bars">
+      <section>
+        <div class="line"><p>今日活跃用时</p><span data-field="daily"></span></div>
+        <progress aria-label="今日配额使用进度"></progress>
+      </section>
+      <section>
+        <div class="line"><p data-field="session-label"></p><span data-field="session"></span></div>
+        <progress aria-label="本段使用进度"></progress>
+      </section>
+    </div>
+    <p data-field="details"></p>
+    <p data-field="gaps"></p>
+    <div class="quota-actions">
+      <p data-field="execution"></p>
+      <div>
+        <button data-action="rest">提前休息</button>
+        <button data-action="edit">编辑</button>
+        <button data-action="toggle"></button>
+        <button data-action="delete">删除</button>
+      </div>
+    </div>
+  </article>
+</template>
+<dialog id="quota-editor" aria-labelledby="quota-heading">
+  <h2 id="quota-heading">新增配额</h2>
+  <form id="quota-form">
+    <fieldset>
+      <legend>设备 IPv4</legend>
+      <p>仅合并同一终端的多个地址。不同终端请分别创建配额。</p>
+      <div id="quota-clients" class="quota-picker"></div>
+    </fieldset>
+    <fieldset>
+      <legend>受限应用</legend>
+      <input type="search" id="quota-search" aria-label="搜索受限应用" placeholder="搜索应用名称" autocomplete="off">
+      <p id="quota-selected" aria-live="polite"></p>
+      <div id="quota-apps" class="quota-picker"></div>
+      <p id="quota-empty" hidden>没有匹配的应用。</p>
+    </fieldset>
+    <div class="quota-inputs">
+      <label>每日总额（分钟）<input id="quota-daily" type="number" min="0" max="1440" value="120" required></label>
+      <label>每段时长（分钟）<input id="quota-session" type="number" min="0" max="1440" value="30" required></label>
+      <label>段间休息（分钟）<input id="quota-rest" type="number" min="1" max="1440" value="15" required></label>
+    </div>
+    <p>每日总额或每段时长填 0 可关闭对应限制，至少保留一项。</p>
+    <div class="quota-inputs">
+      <label>分段计时方式<select id="quota-clock"><option value="elapsed">首次命中后固定倒计时</option><option value="traffic">只累计活跃时间</option></select></label>
+      <label>流量阈值（字节/秒）<input id="quota-threshold" type="number" min="0" max="1000000000" value="1024" required></label>
+    </div>
+    <p id="quota-clock-hint"></p>
+    <label class="toggle"><input id="quota-enabled" type="checkbox" role="switch" checked>启用这条配额</label>
+    <p id="quota-editor-note"></p>
+    <p id="quota-form-error" class="warning" role="alert"></p>
+    <div class="actions"><button id="cancel-quota" type="button">取消</button><button id="save-quota" class="primary" type="submit">保存配额</button></div>
+  </form>
+</dialog>
+<dialog id="confirm">
+  <h2 id="question"></h2><p id="impact"></p><div id="affected"></div>
+  <p class="note" id="policy-note">仅影响这台设备接下来的普通 DNS 查询。已建立的连接不受影响，重启服务会清除临时策略。</p>
+  <div class="actions"><button id="cancel">取消</button><button class="primary" id="apply">确认</button></div>
+</dialog>
+</body></html>

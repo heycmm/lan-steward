@@ -1,0 +1,98 @@
+#!/bin/sh
+# Only the network supervisor runs as root. The DNS and HTTP server never do.
+set -eu
+umask 077
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+app=/usr/local/bin/lan-steward
+socket=/run/console/steward.sock
+plan=/run/lan-steward-plan
+fail() { echo "$*" >&2; exit 1; }
+as_app() {
+    su-exec 10001:10001 "$@"
+}
+socket_ready() {
+    printf 'GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:8788\r\nConnection: close\r\n\r\n' |
+        as_app socat -T2 -t2 - "UNIX-CONNECT:$socket" | grep -qx ok
+}
+guard() {
+    nft -f - <<'NFT'
+create table ip lan_steward_guard
+add chain ip lan_steward_guard transit { type filter hook forward priority -250; policy drop; }
+NFT
+}
+unguard() {
+    nft delete table ip lan_steward_guard
+}
+stop_gateway() {
+    code=$?
+    trap - EXIT
+    trap '' TERM INT HUP
+    if [ -f /run/gateway-ready ]; then
+        guard || code=1
+        rm -f /run/gateway-ready /run/lan-meter-ready
+        sh "$plan" down || code=1
+    fi
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill -TERM "$pid" || code=1
+        wait "$pid" || code=1
+    fi
+    unguard || code=1
+    exit "$code"
+}
+gateway() {
+    [ "$(id -u)" = 0 ] && [ "$STEWARD_CONSOLE_TRANSPORT" = unix ] ||
+        fail "Use the gateway Compose file and its isolated network namespace"
+    [ -n "${STEWARD_GATEWAY_JSON:-}" ] || [ -f config.json ] || fail "Provide STEWARD_GATEWAY_JSON or /app/config.json"
+    pid=
+    guard
+    trap stop_gateway EXIT
+    trap 'exit 0' TERM INT HUP
+    as_app "$app" plan > "$plan"
+    case "${STEWARD_METER:-packet}" in
+        off) su-exec 10001:10001 "$app" serve & ;;
+        packet|ebpf) "$app" supervise & ;;
+        *) fail "STEWARD_METER must be packet, ebpf or off" ;;
+    esac
+    pid=$!
+    for attempt in $(seq 1 60); do
+        kill -0 "$pid" 2>/dev/null || fail "DNS process exited before readiness"
+        if as_app test -S "$socket" && socket_ready &&
+           ss -4 -H -lnut | awk '$5 ~ /:1053$/ {seen[$1]=1} END {exit !(seen["tcp"] && seen["udp"])}'; then
+            sh "$plan" container-up
+            touch /run/gateway-ready
+            if [ "${STEWARD_METER:-packet}" != off ]; then
+                for n in $(seq 1 24); do
+                    if [ -s /run/lan-meter-ready ]; then break; fi
+                    kill -0 "$pid" 2>/dev/null || fail "Traffic meter exited"
+                    sleep 0.5
+                done
+                [ -s /run/lan-meter-ready ] || fail "No confirmed sampling and enforcement"
+            fi
+            unguard
+            wait "$pid"
+            fail "DNS process exited unexpectedly"
+        fi
+        sleep 1
+    done
+    fail "DNS or the private console did not become ready in 60 seconds"
+}
+
+[ "$#" -eq 1 ] || fail "Expected one LAN Steward command"
+case "$1" in
+    gateway) gateway ;;
+    relay)
+        [ "$(id -u)" = 10001 ] || fail "Run the relay as UID 10001"
+        exec socat -T45 TCP4-LISTEN:8788,reuseaddr,fork,max-children=64 "UNIX-CONNECT:$socket"
+        ;;
+    health)
+        if [ "${STEWARD_CONSOLE_TRANSPORT:-}" = unix ]; then
+            test -f /run/gateway-ready
+            if [ "${STEWARD_METER:-packet}" != off ]; then test -s /run/lan-meter-ready; fi
+            socket_ready
+        else
+            wget -T 3 -qO- http://127.0.0.1:8788/healthz | grep -qx ok
+        fi
+        ;;
+    serve) fail "Use gateway for supervised forwarding or review for a local console" ;;
+    *) exec "$app" "$1" ;;
+esac

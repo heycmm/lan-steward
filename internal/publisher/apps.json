@@ -1,0 +1,787 @@
+[
+  {
+    "name": "哔哩哔哩动画",
+    "category": "休闲娱乐",
+    "subcategory": "视频软件",
+    "files": [
+      "bilibili",
+      "bilibili-cdn"
+    ],
+    "suffix": [
+      "bilibili.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "腾讯视频",
+    "category": "休闲娱乐",
+    "subcategory": "视频软件",
+    "files": [],
+    "suffix": [
+      "v.qq.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "网易云音乐",
+    "category": "休闲娱乐",
+    "subcategory": "音乐软件",
+    "files": [],
+    "suffix": [
+      "music.163.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "YouTube",
+    "category": "休闲娱乐",
+    "subcategory": "国外视频",
+    "files": [
+      "youtube"
+    ],
+    "suffix": [
+      "youtube.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "番茄免费小说",
+    "category": "休闲娱乐",
+    "subcategory": "图书阅读",
+    "files": [],
+    "suffix": [
+      "fanqienovel.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "知乎",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "zhihu"
+    ],
+    "suffix": [
+      "zhihu.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "小红书",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "xiaohongshu"
+    ],
+    "suffix": [
+      "xiaohongshu.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "ChatGPT",
+    "category": "效率工具",
+    "subcategory": "AI工具",
+    "files": [
+      "openai"
+    ],
+    "suffix": [
+      "chatgpt.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "DeepSeek",
+    "category": "效率工具",
+    "subcategory": "AI工具",
+    "files": [
+      "deepseek"
+    ],
+    "suffix": [
+      "deepseek.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "百度网盘",
+    "category": "传输下载",
+    "subcategory": "网盘",
+    "files": [],
+    "suffix": [
+      "pan.baidu.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "腾讯会议",
+    "category": "办公协作",
+    "subcategory": "视频会议",
+    "files": [],
+    "suffix": [
+      "meeting.tencent.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "淘宝",
+    "category": "生活服务",
+    "subcategory": "购物电商",
+    "files": [],
+    "suffix": [
+      "taobao.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "拼多多",
+    "category": "生活服务",
+    "subcategory": "购物电商",
+    "files": [
+      "pinduoduo"
+    ],
+    "suffix": [
+      "pinduoduo.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "王者荣耀",
+    "category": "网络游戏",
+    "subcategory": "手机游戏",
+    "files": [],
+    "suffix": [
+      "pvp.qq.com"
+    ],
+    "exact": []
+  },
+  {
+    "name": "抖音短视频",
+    "category": "休闲娱乐",
+    "subcategory": "视频软件",
+    "files": [
+      "douyin"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "快手",
+    "category": "休闲娱乐",
+    "subcategory": "视频软件",
+    "files": [
+      "kuaishou"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "爱奇艺PPS视频",
+    "category": "休闲娱乐",
+    "subcategory": "视频软件",
+    "files": [
+      "iqiyi"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "优酷-土豆",
+    "category": "休闲娱乐",
+    "subcategory": "视频软件",
+    "files": [
+      "youku"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "NetFlix",
+    "category": "休闲娱乐",
+    "subcategory": "国外视频",
+    "files": [
+      "netflix"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "TikTok",
+    "category": "休闲娱乐",
+    "subcategory": "国外视频",
+    "files": [
+      "tiktok"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Twitch",
+    "category": "休闲娱乐",
+    "subcategory": "国外视频",
+    "files": [
+      "twitch"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Hulu",
+    "category": "休闲娱乐",
+    "subcategory": "国外视频",
+    "files": [
+      "hulu"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Vimeo",
+    "category": "休闲娱乐",
+    "subcategory": "国外视频",
+    "files": [
+      "vimeo"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Dailymotion",
+    "category": "休闲娱乐",
+    "subcategory": "国外视频",
+    "files": [
+      "dailymotion"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "PrimeVideo",
+    "category": "休闲娱乐",
+    "subcategory": "国外视频",
+    "files": [
+      "primevideo"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "虎牙直播",
+    "category": "休闲娱乐",
+    "subcategory": "网络直播",
+    "files": [
+      "huya"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "斗鱼TV",
+    "category": "休闲娱乐",
+    "subcategory": "网络直播",
+    "files": [
+      "douyu"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "酷狗音乐",
+    "category": "休闲娱乐",
+    "subcategory": "音乐软件",
+    "files": [
+      "kugou"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "酷我音乐",
+    "category": "休闲娱乐",
+    "subcategory": "音乐软件",
+    "files": [
+      "kuwo"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Spotify",
+    "category": "休闲娱乐",
+    "subcategory": "音乐软件",
+    "files": [
+      "spotify"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "SoundCloud",
+    "category": "休闲娱乐",
+    "subcategory": "音乐软件",
+    "files": [
+      "soundcloud"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Deezer",
+    "category": "休闲娱乐",
+    "subcategory": "音乐软件",
+    "files": [
+      "deezer"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "小宇宙",
+    "category": "休闲娱乐",
+    "subcategory": "音乐软件",
+    "files": [
+      "xiaoyuzhou"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "豆瓣",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "douban"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Reddit",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "reddit"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Twitter",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "twitter"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Pinterest",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "pinterest"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Instagram",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "instagram"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Linkedin",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "linkedin"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Pixiv",
+    "category": "社交通讯",
+    "subcategory": "社交媒体",
+    "files": [
+      "pixiv"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Telegram",
+    "category": "社交通讯",
+    "subcategory": "海外通讯",
+    "files": [
+      "telegram"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Discord",
+    "category": "社交通讯",
+    "subcategory": "海外通讯",
+    "files": [
+      "discord"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Whatsapp",
+    "category": "社交通讯",
+    "subcategory": "海外通讯",
+    "files": [
+      "whatsapp"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Signal",
+    "category": "社交通讯",
+    "subcategory": "海外通讯",
+    "files": [
+      "signal"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "LINE",
+    "category": "社交通讯",
+    "subcategory": "海外通讯",
+    "files": [
+      "line"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Viber",
+    "category": "社交通讯",
+    "subcategory": "海外通讯",
+    "files": [
+      "viber"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Claude",
+    "category": "效率工具",
+    "subcategory": "AI工具",
+    "files": [
+      "anthropic"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Perplexity",
+    "category": "效率工具",
+    "subcategory": "AI工具",
+    "files": [
+      "perplexity"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "豆包",
+    "category": "效率工具",
+    "subcategory": "AI工具",
+    "files": [
+      "doubao"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "GitHub-Copilot",
+    "category": "效率工具",
+    "subcategory": "AI工具",
+    "files": [
+      "github-copilot"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Cursor",
+    "category": "效率工具",
+    "subcategory": "AI工具",
+    "files": [
+      "cursor"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "HuggingFace",
+    "category": "效率工具",
+    "subcategory": "AI工具",
+    "files": [
+      "huggingface"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "GitLab",
+    "category": "效率工具",
+    "subcategory": "开发者工具",
+    "files": [
+      "gitlab"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Figma",
+    "category": "效率工具",
+    "subcategory": "设计工具",
+    "files": [
+      "figma"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Canva",
+    "category": "效率工具",
+    "subcategory": "设计工具",
+    "files": [
+      "canva"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Notion",
+    "category": "办公协作",
+    "subcategory": "文档工具",
+    "files": [
+      "notion"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "WPS",
+    "category": "办公协作",
+    "subcategory": "文档工具",
+    "files": [
+      "wps"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Slack",
+    "category": "办公协作",
+    "subcategory": "企业通讯",
+    "files": [
+      "slack"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "钉钉",
+    "category": "办公协作",
+    "subcategory": "企业通讯",
+    "files": [
+      "dingtalk"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Webex",
+    "category": "办公协作",
+    "subcategory": "视频会议",
+    "files": [
+      "webex"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Zoom",
+    "category": "办公协作",
+    "subcategory": "视频会议",
+    "files": [
+      "zoom"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Dropbox",
+    "category": "传输下载",
+    "subcategory": "网盘",
+    "files": [
+      "dropbox"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "S-Steam商店社区",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "steam"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "PlayStation",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "playstation"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Xbox",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "xbox"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "EpicGames",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "epicgames"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Nintendo",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "nintendo"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "TapTap",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "taptap"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "战网",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "blizzard"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "米哈游",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "hoyoverse"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Roblox",
+    "category": "网络游戏",
+    "subcategory": "游戏平台",
+    "files": [
+      "roblox"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Duolingo",
+    "category": "学习教育",
+    "subcategory": "在线学习",
+    "files": [
+      "duolingo"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Coursera",
+    "category": "学习教育",
+    "subcategory": "在线学习",
+    "files": [
+      "coursera"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "Udemy",
+    "category": "学习教育",
+    "subcategory": "在线学习",
+    "files": [
+      "udemy"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "KhanAcademy",
+    "category": "学习教育",
+    "subcategory": "在线学习",
+    "files": [
+      "khanacademy"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "中国知网",
+    "category": "学习教育",
+    "subcategory": "学术资源",
+    "files": [
+      "cnki"
+    ],
+    "suffix": [],
+    "exact": []
+  },
+  {
+    "name": "京东",
+    "category": "生活服务",
+    "subcategory": "购物电商",
+    "files": [
+      "jd"
+    ],
+    "suffix": [],
+    "exact": []
+  }
+]

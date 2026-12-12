@@ -1,0 +1,5 @@
+services:
+  gateway:
+    cap_add: [BPF]
+    environment:
+      STEWARD_METER: ebpf

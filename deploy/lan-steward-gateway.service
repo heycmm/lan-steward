@@ -1,0 +1,18 @@
+[Unit]
+Description=LAN Steward IPv4 forwarding rules
+BindsTo=lan-steward.service
+After=lan-steward.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/lan-steward/gateway up
+ExecStop=/opt/lan-steward/gateway down
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

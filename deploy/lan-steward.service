@@ -1,0 +1,28 @@
+[Unit]
+Description=LAN Steward DNS and local console
+Wants=network-online.target
+After=network-online.target
+PartOf=lan-steward-gateway.service
+StopWhenUnneeded=yes
+
+[Service]
+Type=exec
+User=lan-steward
+Group=lan-steward
+WorkingDirectory=/opt/lan-steward
+EnvironmentFile=-/etc/lan-steward.env
+ExecStartPre=/bin/sh -ec './lan-steward plan | cmp - gateway'
+ExecStart=/opt/lan-steward/lan-steward serve
+ExecStartPost=/opt/lan-steward/wait-ready
+TimeoutStartSec=30s
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/lan-steward/.state
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
