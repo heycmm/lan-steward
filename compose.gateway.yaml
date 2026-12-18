@@ -30,6 +30,7 @@ services:
           com.docker.network.endpoint.sysctls: "net.ipv4.conf.IFNAME.send_redirects=0,net.ipv4.conf.IFNAME.forwarding=1"
     environment:
       STEWARD_METER: "${STEWARD_METER:-packet}"
+      STEWARD_INSPECT: "${STEWARD_INSPECT:-off}"
       STEWARD_CONSOLE_TRANSPORT: unix
       STEWARD_GATEWAY_JSON: |
         {
@@ -38,6 +39,9 @@ services:
           "upstream":"${STEWARD_UPSTREAM:?Set the upstream gateway}",
           "dns":"${STEWARD_DNS:?Set the DNS server}",
           "clients":${STEWARD_CLIENTS:?List client IPv4 addresses as a JSON array},
+          "lan_access":${STEWARD_LAN_ACCESS:-false},
+          "router":"${STEWARD_ROUTER}",
+          "routed_client":"${STEWARD_ROUTED_CLIENT:-}",
           "budget":${STEWARD_BUDGET:-150}
         }
       STEWARD_CONSOLE_PORT: "${STEWARD_CONSOLE_PORT:-8788}"

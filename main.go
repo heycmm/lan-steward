@@ -21,7 +21,7 @@ import (
 	"lansteward/internal/resolver"
 )
 
-const usage = "lan-steward [demo | review | sync | collect | candidates | plan | serve]"
+const commandUsage = "lan-steward [demo | review | sync | collect | candidates | plan | serve]"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -35,10 +35,13 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	cmd := "demo"
 	if len(args) > 1 {
-		return errors.New(usage)
+		return errors.New(commandUsage)
 	}
 	if len(args) == 1 {
 		cmd = args[0]
+	}
+	if err := validateStandalone(cmd); err != nil {
+		return err
 	}
 	if cmd == "serve" || cmd == "review" || cmd == "sync" {
 		if err := os.MkdirAll(".state", 0700); err != nil {
@@ -55,7 +58,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	switch cmd {
 	case "-h", "--help", "help":
-		fmt.Println(usage)
+		fmt.Println(commandUsage)
 		return nil
 	case "sync":
 		var c settings
@@ -72,7 +75,11 @@ func run(ctx context.Context, args []string) error {
 	case "collect":
 		return collectLocal(ctx)
 	case "candidates":
-		items, err := ikuai.Candidates(ctx, sourceConfig())
+		cfg, err := sourceConfig()
+		if err != nil {
+			return err
+		}
+		items, err := ikuai.Candidates(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -87,6 +94,9 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		if cmd == "supervise" {
+			if len(c.Clients) == 0 {
+				return errors.New("use STEWARD_METER=off without local clients")
+			}
 			backend := os.Getenv("STEWARD_METER")
 			if backend == "" {
 				backend = "packet"
@@ -117,7 +127,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		return start(ctx, c, cmd)
 	default:
-		return errors.New(usage)
+		return errors.New(commandUsage)
 	}
 }
 
@@ -140,6 +150,14 @@ func start(ctx context.Context, c settings, mode string) error {
 		return errors.New("set both AI_ENDPOINT and AI_MODEL")
 	}
 	s := &service{panel: panel, cfg: c, index: idx, model: model, demo: mode == "demo", preview: mode == "review", paused: make(map[scope]time.Time)}
+	if mode == "serve" {
+		if err := s.bindNative(os.Getenv("STEWARD_IKUAI_TIMER_FILE")); err != nil {
+			return err
+		}
+		if s.router != nil {
+			defer s.router.reader.Close()
+		}
+	}
 	if s.demo || s.preview {
 		s.sample()
 	} else if err := s.restoreBlocks(); err != nil {
@@ -148,7 +166,7 @@ func start(ctx context.Context, c settings, mode string) error {
 	if err := s.initQuotas(); err != nil {
 		return err
 	}
-	if mode != "demo" && panel.transport != "" && os.Getenv("STEWARD_CONTAINER") == "1" {
+	if mode != "demo" && panel.transport != "" && os.Getenv("STEWARD_CONTAINER") == "1" && !standalone() {
 		if err := s.openUpdates(); err != nil {
 			return err
 		}
@@ -159,15 +177,23 @@ func start(ctx context.Context, c settings, mode string) error {
 	}
 	server := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8192}
 	group, life := errgroup.WithContext(ctx)
+	for _, timer := range s.native {
+		group.Go(func() error { return s.runNative(life, timer) })
+	}
 	if s.usage != nil {
 		group.Go(func() error { return s.runQuotas(life) })
+		if s.usage.inspect != nil {
+			group.Go(func() error { return s.runInspector(life) })
+		}
 	}
 	if s.tasks != nil {
 		group.Go(func() error { return s.tasks.Serve(life) })
 	}
 	if mode == "serve" {
 		addr := netip.MustParsePrefix(c.Address).Addr().String()
-		group.Go(func() error { return resolver.Serve(life, addr+":1053", c.DNS+":53", c.Clients, s.decide, s.observe) })
+		group.Go(func() error {
+			return resolver.Serve(life, addr+":1053", c.DNS+":53", c.Clients, c.Peers(), s.decide, s.observe)
+		})
 	}
 	group.Go(func() error {
 		slog.Info("LAN Steward", "mode", mode, "console", "http://"+panel.host(), "mapped_apps", len(idx.domains))

@@ -77,7 +77,7 @@ int meter(struct __sk_buff *skb)
         if (end <= start + 20 || bpf_skb_load_bytes(skb, start, transport, TCP_PREFIX))
             return 0;
     }
-    unsigned bytes = payload(transport, frame[23], end - start);
+    unsigned bytes = payload(transport, end - start, type == PACKET_HOST, &key);
     if (!bytes)
         return 0;
 

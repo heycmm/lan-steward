@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"lansteward/internal/feed"
@@ -14,8 +15,40 @@ import (
 
 const catalogFile = ".state/catalog.json"
 
-func sourceConfig() ikuai.Config {
-	return ikuai.Config{BaseURL: os.Getenv("IKUAI_URL"), Token: os.Getenv("IKUAI_TOKEN"), ServerName: os.Getenv("IKUAI_TLS_NAME")}
+// Only read credentials for explicit iKuai tasks. A missing router or
+// revoked token must not prevent startup using the last validated catalog.
+func sourceConfig() (ikuai.Config, error) {
+	cfg := ikuai.Config{BaseURL: os.Getenv("IKUAI_URL"), Token: os.Getenv("IKUAI_TOKEN"), ServerName: os.Getenv("IKUAI_TLS_NAME")}
+	path := os.Getenv("IKUAI_TOKEN_FILE")
+	if path == "" {
+		return cfg, nil
+	}
+	if cfg.Token != "" {
+		return ikuai.Config{}, errors.New("configure either IKUAI_TOKEN or IKUAI_TOKEN_FILE")
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 4352 {
+		return ikuai.Config{}, errors.New("expected a protected iKuai credential file readable only by its owner")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ikuai.Config{}, errors.New("cannot read iKuai credential file")
+	}
+	token := strings.TrimSpace(string(data))
+	if strings.HasPrefix(token, "{") {
+		var record struct {
+			Token string `json:"token"`
+		}
+		if json.Unmarshal(data, &record) != nil {
+			return ikuai.Config{}, errors.New("invalid iKuai credential record")
+		}
+		token = record.Token
+	}
+	if token == "" || len(token) > 4096 || strings.ContainsAny(token, " \t\r\n") {
+		return ikuai.Config{}, errors.New("invalid iKuai credential")
+	}
+	cfg.Token = token
+	return cfg, nil
 }
 
 func readIndex(hosts map[string]string) (*index, error) {

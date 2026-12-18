@@ -14,3 +14,20 @@
 
 /meter/*.o
 /meter/lan-meter
+
+/frontend/node_modules/
+/frontend/dist/
+
+# Local gateway credentials, app mappings and generated binaries
+/standalone.env
+/deploy/standalone/*.json
+!/deploy/standalone/apps.example.json
+/password.hash
+*.key
+*.keystore
+*.jks
+*.p12
+*.apk
+/meter/lan-inspect
+/android/foreground-lab/target/
+/android/foreground-lab/pilot/target/

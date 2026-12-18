@@ -23,7 +23,7 @@ type lease struct {
 // count as activity. An ambiguous address is not charged or blocked by IP.
 func (s *service) observe(client, domain string, ip netip.Addr, ttl uint32) {
 	q := s.usage
-	if q == nil || q.mode == "off" || ttl == 0 || !meter.ValidRemote(ip, q.lan) {
+	if q == nil || q.local.connectionOnly || q.mode == "off" || ttl == 0 || !meter.ValidRemote(ip, q.lan) {
 		return
 	}
 	pair := meter.Pair{Client: client, Remote: ip.String()}
@@ -46,15 +46,15 @@ func (s *service) observe(client, domain string, ip netip.Addr, ttl uint32) {
 }
 
 type observed struct {
-	payload map[appKey]int64
+	payload map[appKey]counts
 	macs    map[string]string
 	valid   bool
 }
 
-// Caller holds s.mu. The C sampler already groups one client's MAC and IP pair.
+// Caller holds s.mu. The C sampler groups each client-side transport tuple.
 func (s *service) attribute(batch meter.Sample, now int64) observed {
 	q := s.usage
-	o := observed{payload: map[appKey]int64{}, macs: map[string]string{}, valid: batch.OK && !q.overflow}
+	o := observed{payload: map[appKey]counts{}, macs: map[string]string{}, valid: batch.OK && !q.overflow}
 	q.overflow = false
 	if !o.valid || len(batch.Rows) > meter.MaxPairs {
 		o.valid = false
@@ -75,13 +75,32 @@ func (s *service) attribute(batch meter.Sample, now int64) observed {
 			value = "conflict"
 		}
 		o.macs[row.Client] = value
+		if d := q.inspect; d != nil {
+			f := row.Flow()
+			if conn, ok := d.tracked[f]; ok && conn.until > now && conn.mac == value {
+				conn.until = now + 180
+				d.tracked[f] = conn
+				k := appKey{row.Client, conn.app}
+				if conn.app != "" && !s.deniedLocked(row.Client, s.index.names[conn.app], time.Unix(now, 0)) {
+					c := o.payload[k]
+					c.connection += row.Bytes
+					o.payload[k] = c
+				}
+				continue
+			}
+		}
+		if q.local.connectionOnly {
+			continue
+		}
 		dest := q.flows[row.Pair]
 		if dest.App == "" || dest.Until <= now {
 			continue
 		}
 		k := appKey{row.Client, dest.App}
-		if !s.quotaDeny[k] {
-			o.payload[k] += row.Bytes
+		if !s.deniedLocked(row.Client, s.index.names[dest.App], time.Unix(now, 0)) {
+			c := o.payload[k]
+			c.dns += row.Bytes
+			o.payload[k] = c
 			// Keep a live, uniquely identified stream across short DNS TTLs.
 			dest.Until = max(dest.Until, now+30)
 			q.flows[row.Pair] = dest
@@ -90,12 +109,17 @@ func (s *service) attribute(batch meter.Sample, now int64) observed {
 	return o
 }
 
-func samplePolicy(item allowance, o observed, now int64) allowance {
+func samplePolicy(item allowance, o observed, now int64, prev activity) (allowance, activity) {
 	p := item.Policy
 	if !p.Enabled {
-		return item
+		return item, activity{}
 	}
-	var bytes int64
+	bytes, apps := summarize(p, o)
+	return billActivity(identifyOwner(item, o, bytes), o, now, prev, bytes, apps)
+}
+
+func identifyOwner(item allowance, o observed, bytes int64) allowance {
+	p := item.Policy
 	owner := item.MAC
 	valid := o.valid
 	conflict, identified := false, false
@@ -108,9 +132,6 @@ func samplePolicy(item allowance, o observed, now int64) allowance {
 			}
 			owner = mac
 		}
-		for _, app := range p.Apps {
-			bytes += o.payload[appKey{client, app}]
-		}
 	}
 	if identified && valid {
 		item.Conflict = conflict
@@ -119,8 +140,17 @@ func samplePolicy(item allowance, o observed, now int64) allowance {
 	if valid && bytes > 0 {
 		item.MAC = owner
 	}
-	item.State = quota.Sample(p, item.State, now, bytes, valid)
 	return item
+}
+
+func billActivity(item allowance, o observed, now int64, prev activity, bytes int64, apps []contribution) (allowance, activity) {
+	p, before := item.Policy, item.State
+	item.State = quota.Sample(p, item.State, now, bytes, o.valid && !item.Conflict)
+	live := recordActivity(prev, before, item, now, bytes, apps)
+	if p.VideoApp != "" {
+		return settlePlayback(item, before, prev, live, now, o)
+	}
+	return item, live
 }
 
 func scopeOf(items []allowance, now int64) (map[appKey]bool, map[appKey]bool) {
@@ -147,7 +177,12 @@ func scopeOf(items []allowance, now int64) (map[appKey]bool, map[appKey]bool) {
 
 func (s *service) destinations(items []allowance, now int64) ([]meter.Pair, []lease, map[appKey]bool) {
 	watched, denied := scopeOf(items, now)
+	// DNS is still refused by name. A shared CDN address alone never
+	// authorizes a deny pair in connection-only mode.
 	pairs := []meter.Pair{}
+	if s.usage.local.connectionOnly {
+		return pairs, nil, denied
+	}
 	var hints []lease
 	// Preserve the last unambiguous targets for enforcement only. A retained
 	// expired DNS answer is never used to bill fresh traffic.
@@ -175,6 +210,16 @@ func (s *service) destinations(items []allowance, now int64) ([]meter.Pair, []le
 		}
 	}
 	s.mu.Lock()
+	if d := s.usage.inspect; d != nil {
+		for f, conn := range d.tracked {
+			if hint, ok := s.usage.flows[f.Pair]; ok && conn.until > now && hint.App != "" && hint.App != conn.app {
+				hint.App = ""
+				hint.Hold = 0
+				hint.Until = max(hint.Until, conn.until)
+				s.usage.flows[f.Pair] = hint
+			}
+		}
+	}
 	for k, v := range s.usage.flows {
 		key := appKey{k.Client, v.App}
 		if until := holds[key]; until > now && max(v.Until, v.Hold) >= now {

@@ -11,41 +11,63 @@ import (
 )
 
 const (
-	ClockElapsed = "elapsed"
-	ClockTraffic = "traffic"
-	interval     = 5
-	maxStep      = interval * 3 / 2
-	daySeconds   = 24 * 60 * 60
+	ClockElapsed  = "elapsed"
+	ClockTraffic  = "traffic"
+	SampleSeconds = 1
+	MaxSampleAge  = 3
+	daySeconds    = 24 * 60 * 60
 )
 
 var beijing = time.FixedZone("Asia/Shanghai", 8*60*60)
 
 type Policy struct {
-	ID             string   `json:"id"`
-	Clients        []string `json:"clients"`
-	Apps           []string `json:"apps"`
-	DailySeconds   int64    `json:"daily_seconds"`
-	SessionSeconds int64    `json:"session_seconds"`
-	RestSeconds    int64    `json:"rest_seconds"`
-	Clock          string   `json:"clock"`
-	ThresholdBPS   int64    `json:"threshold_bps"`
-	Enabled        bool     `json:"enabled"`
+	VideoApp        string   `json:"video_app,omitempty"`
+	VideoGapSeconds int64    `json:"video_gap_seconds,omitempty"`
+	ID              string   `json:"id"`
+	Clients         []string `json:"clients"`
+	Apps            []string `json:"apps"`
+	DailySeconds    int64    `json:"daily_seconds"`
+	SessionSeconds  int64    `json:"session_seconds"`
+	RestSeconds     int64    `json:"rest_seconds"`
+	Clock           string   `json:"clock"`
+	ThresholdBPS    int64    `json:"threshold_bps"`
+	Enabled         bool     `json:"enabled"`
 }
 
 type State struct {
-	Used        int64  `json:"used"`
-	SessionUsed int64  `json:"session_used"`
-	Deadline    int64  `json:"deadline"`
-	RestUntil   int64  `json:"rest_until"`
-	Gaps        int64  `json:"gaps"`
-	LastSample  int64  `json:"last_sample"`
-	Day         string `json:"day"`
-	Pending     bool   `json:"pending"`
-	Frozen      bool   `json:"frozen"`
-	Gap         bool   `json:"gap"`
+	EstimatedToday   int64 `json:"estimated_today"`
+	EstimatedSession int64 `json:"estimated_session"`
+	Used             int64 `json:"used"`
+	SessionUsed      int64 `json:"session_used"`
+	// Keep measured activity separate from wall time when switching clocks.
+	ElapsedActive int64  `json:"elapsed_active,omitempty"`
+	LastCharged   int64  `json:"last_charged"`
+	Deadline      int64  `json:"deadline"`
+	RestUntil     int64  `json:"rest_until"`
+	Gaps          int64  `json:"gaps"`
+	LastSample    int64  `json:"last_sample"`
+	Day           string `json:"day"`
+	Pending       bool   `json:"pending"`
+	Frozen        bool   `json:"frozen"`
+	Gap           bool   `json:"gap"`
 }
 
 func Validate(p Policy) error {
+	if p.DailySeconds == 0 && p.SessionSeconds == 0 {
+		return errors.New("请设置每日上限或单次使用时长")
+	}
+	return validateFields(p)
+}
+
+// ValidateObservation permits only unbounded activity counters.
+func ValidateObservation(p Policy) error {
+	if p.DailySeconds != 0 || p.SessionSeconds != 0 || p.RestSeconds != 0 || p.Clock != ClockTraffic || p.VideoApp != "" {
+		return errors.New("观察模式只允许无上限、无休息的活跃计时")
+	}
+	return validateFields(p)
+}
+
+func validateFields(p Policy) error {
 	if strings.TrimSpace(p.ID) == "" || strings.TrimSpace(p.ID) != p.ID {
 		return errors.New("请提供有效的配额编号")
 	}
@@ -68,10 +90,12 @@ func Validate(p Policy) error {
 		apps[name] = true
 	}
 	switch {
+	case p.VideoApp != "" && (!apps[p.VideoApp] || p.Clock != ClockTraffic):
+		return errors.New("连续观看估算只能用于当前配额中的应用和活跃流量模式")
+	case p.VideoApp == "" && p.VideoGapSeconds != 0 || p.VideoApp != "" && (p.VideoGapSeconds < 1 || p.VideoGapSeconds > 180):
+		return errors.New("请指定估算应用及 1 到 180 秒的确认窗口")
 	case p.DailySeconds < 0 || p.DailySeconds > daySeconds || p.SessionSeconds < 0 || p.SessionSeconds > daySeconds || p.RestSeconds < 0 || p.RestSeconds > daySeconds:
 		return errors.New("每日、分段和休息时长均应为 0 到 86400 秒")
-	case p.DailySeconds == 0 && p.SessionSeconds == 0:
-		return errors.New("请设置每日上限或单次使用时长")
 	case (p.SessionSeconds == 0) != (p.RestSeconds == 0):
 		return errors.New("单次使用时长和休息时长必须同时设置")
 	case p.DailySeconds > 0 && p.SessionSeconds > p.DailySeconds:
@@ -99,12 +123,15 @@ func Tick(p Policy, s State, now int64) State {
 		s.Day = today
 	} else if today > s.Day {
 		if exhausted(p, s) && !s.Pending && s.RestUntil == 0 {
-			s.SessionUsed, s.Deadline, s.Frozen = 0, 0, false
+			s.SessionUsed, s.ElapsedActive, s.Deadline, s.Frozen = 0, 0, 0, false
+			s.EstimatedSession = 0
 		}
-		s.Day, s.Used = today, 0
+		s.Day, s.Used, s.LastCharged = today, 0, 0
+		s.EstimatedToday = 0
 	}
 	if s.RestUntil > 0 && now >= s.RestUntil {
-		s.RestUntil, s.SessionUsed = 0, 0
+		s.RestUntil, s.SessionUsed, s.ElapsedActive = 0, 0, 0
+		s.EstimatedSession = 0
 	}
 	if !p.Enabled || s.Pending || s.RestUntil > 0 {
 		return s
@@ -163,7 +190,7 @@ func Restart(p Policy, s State, now int64) State {
 }
 
 // Sample receives a single byte delta summed over all matching addresses and apps.
-// A fresh positive five-second delta can start a countdown but cannot backfill usage.
+// A positive first delta can start a countdown but cannot backfill usage.
 func Sample(p Policy, s State, now, bytes int64, valid bool) State {
 	s = Tick(p, s, now)
 	if !p.Enabled || s.Pending || s.RestUntil > 0 || exhausted(p, s) {
@@ -177,7 +204,7 @@ func Sample(p Policy, s State, now, bytes int64, valid bool) State {
 	if step == 0 {
 		return s
 	}
-	if s.LastSample > 0 && (step < 0 || step > maxStep) {
+	if s.LastSample > 0 && (step < 0 || step > SampleSeconds) {
 		s = interrupted(s)
 		s.LastSample, s.Gap = now, false
 		return s
@@ -188,7 +215,7 @@ func Sample(p Policy, s State, now, bytes int64, valid bool) State {
 	s.LastSample, s.Gap = now, false
 	window := step
 	if window == 0 {
-		window = interval
+		window = SampleSeconds
 	}
 	if bytes == 0 || bytes/window < p.ThresholdBPS {
 		return s
@@ -205,8 +232,71 @@ func Sample(p Policy, s State, now, bytes int64, valid bool) State {
 		charge = min(charge, p.SessionSeconds-s.SessionUsed)
 		s.SessionUsed += charge
 	}
+	if charge > 0 {
+		s.LastCharged = now
+		if p.Clock == ClockElapsed && p.SessionSeconds > 0 {
+			s.ElapsedActive += charge
+		}
+	}
 	s.Used += charge
 	return Tick(p, s, now)
+}
+
+// CreditGap settles only the uncharged seconds between two video samples.
+// Reserve the current measured second first, then clip to both limits.
+func CreditGap(p Policy, s State, now, missing int64) (State, int64) {
+	if missing <= 0 || missing >= p.VideoGapSeconds || p.VideoApp == "" || !p.Enabled || p.Clock != ClockTraffic || s.Pending || s.RestUntil > 0 || s.LastCharged != now || s.LastSample != now || s.Day != date(now) {
+		return s, 0
+	}
+	return creditEstimate(p, s, now, missing)
+}
+
+// SettleReport consumes a verified batch once, including its last second.
+// Sample has advanced the clock with zero bytes for each candidate second.
+func SettleReport(p Policy, s State, now, seconds int64) (State, int64) {
+	if p.VideoApp != "" {
+		return s, 0
+	}
+	return settleObserved(p, s, now, seconds)
+}
+
+// SettleSession is exclusive with both per-packet and video gap accounting.
+// A confirmed application interval may include at most two earlier reports.
+func SettleSession(p Policy, s State, now, seconds int64) (State, int64) {
+	if seconds > 270 {
+		return s, 0
+	}
+	return settleObserved(p, s, now, seconds)
+}
+
+func settleObserved(p Policy, s State, now, seconds int64) (State, int64) {
+	if seconds <= 0 || seconds > 300 || !p.Enabled || p.Clock != ClockTraffic || s.Gap || s.Pending || s.RestUntil > 0 || s.LastSample != now || s.LastCharged >= now || s.Day != date(now) || exhausted(p, s) {
+		return s, 0
+	}
+	next, n := creditEstimate(p, s, now, seconds)
+	if n > 0 {
+		next.LastCharged = now
+	}
+	return next, n
+}
+
+func creditEstimate(p Policy, s State, now, charge int64) (State, int64) {
+	if p.DailySeconds > 0 {
+		charge = min(charge, p.DailySeconds-s.Used)
+	}
+	if p.SessionSeconds > 0 {
+		charge = min(charge, p.SessionSeconds-s.SessionUsed)
+	}
+	if charge <= 0 {
+		return s, 0
+	}
+	s.Used += charge
+	s.EstimatedToday += charge
+	if p.SessionSeconds > 0 {
+		s.SessionUsed += charge
+		s.EstimatedSession += charge
+	}
+	return Tick(p, s, now), charge
 }
 
 // Rest requests an early break without extending a current restriction.
@@ -228,6 +318,20 @@ func Confirm(p Policy, s State, now int64) State {
 	return s
 }
 
+// EndRest ends only the confirmed break shown to the operator. A stale
+// confirmation cannot release a later break or reset the daily counter.
+func EndRest(p Policy, s State, expected, now int64) (State, error) {
+	current := Tick(p, s, now)
+	if !p.Enabled || current.Pending || expected <= now || current.RestUntil != expected {
+		return s, errors.New("本次休息已结束或发生变化，请刷新配额")
+	}
+	current.RestUntil, current.SessionUsed, current.Deadline, current.LastSample = 0, 0, 0, 0
+	current.Frozen = false
+	current.ElapsedActive = 0
+	current.EstimatedSession = 0
+	return current, nil
+}
+
 // Reconfigure preserves consumed time. Only an explicitly disabled policy
 // freezes a running countdown; network silence and process restarts do not.
 func Reconfigure(old, next Policy, s State, now int64) State {
@@ -236,8 +340,18 @@ func Reconfigure(old, next Policy, s State, now int64) State {
 	if old.Enabled != next.Enabled || !slices.Equal(old.Clients, next.Clients) || !slices.Equal(old.Apps, next.Apps) {
 		s.LastSample = 0
 	}
+	if old.Clock != next.Clock && !s.Pending && s.RestUntil == 0 {
+		if old.Clock == ClockElapsed && next.Clock == ClockTraffic {
+			s.SessionUsed = s.ElapsedActive
+			s.ElapsedActive = 0
+		} else if old.Clock == ClockTraffic && next.Clock == ClockElapsed {
+			s.ElapsedActive = s.SessionUsed
+		}
+	}
 	s.Deadline, s.Frozen = 0, false
 	if next.SessionSeconds == 0 {
+		s.EstimatedSession = 0
+		s.ElapsedActive = 0
 		s.SessionUsed, s.RestUntil, s.Pending = 0, 0, false
 	} else if running && next.Clock == ClockElapsed && !s.Pending && s.RestUntil == 0 {
 		if next.Enabled {

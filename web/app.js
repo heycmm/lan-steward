@@ -244,11 +244,11 @@ function inspectBlock(app) {
   byId("question").textContent=remove ? "解除这个应用的前置拦截？" : "为这台设备拦截应用？";
   byId("impact").textContent=[(simulated()?"模拟 · ":"")+client,app.name,app.category,number.format(domains.length)+" 条域名规则"].filter(Boolean).join(" · ");
   byId("affected").replaceChildren(domains.length ? domainList(domains) : label("p","当前没有匹配规则，解除后将移除此应用的拦截记录。"));
-  const scope=remove ? "解除后，新查询按其他策略处理。" : "只拒绝此设备后续匹配的普通 DNS 查询，已建立的连接不受影响。拦截范围会随同名应用的规则更新。";
+  const scope=remove ? "解除后，新查询按其他策略处理。" : "限制此设备匹配的普通 DNS 查询，在启用连接识别时还会阻断已识别连接。拦截范围会随同名应用的规则更新。";
   const temporary=row && paused(row) ? " 此分类仍处于临时暂停中。" : " 不改变分类暂停策略。";
   const save=simulated() ? " 仅模拟，重启后清除。" : " 保存到本机，服务重启后保留。";
   byId("policy-note").hidden=false;
-  byId("policy-note").textContent=scope+temporary+save+" *. 包含根域和子域，其余仅限完整域名。"+provenance();
+  byId("policy-note").textContent=scope+temporary+save+" *. 包含根域和子域，~ 只匹配紧邻指定父域的一层主机标签，其余仅限完整域名。"+provenance();
   byId("apply").textContent="确认"+verb;
   byId("apply").onclick=()=>execute(async()=>{
     byId("confirm").close();
@@ -755,9 +755,9 @@ byId("updates").onclick=()=>{
   if (location.hash!=="#updates") location.hash="updates";
   else execute(openUpdates);
 };
-/** @typedef {{id:string,clients:string[],apps:string[],daily_seconds:number,session_seconds:number,rest_seconds:number,clock:"elapsed"|"traffic",threshold_bps:number,enabled:boolean}} QuotaPolicy */
-/** @typedef {{policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,conflict:boolean}} Quota */
-/** @typedef {{mode:"gateway"|"preview",meter:"ebpf"|"packet"|"off",server_time:number,healthy:boolean,last_sample:number,error:string,clients:string[],apps:string[],policies:Quota[]}} QuotaPlan */
+/** @typedef {{id:string,clients:string[],apps:string[],daily_seconds:number,session_seconds:number,rest_seconds:number,clock:"elapsed"|"traffic",threshold_bps:number,enabled:boolean,video_app?:string,video_gap_seconds?:number}} QuotaPolicy */
+/** @typedef {{policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:{rule_id:number},conflict:boolean}} Quota */
+/** @typedef {{mode:"gateway"|"preview",meter:"ebpf"|"packet"|"off",observe_only?:boolean,standby?:boolean,inspection?:{enabled:boolean,ready:boolean,identified:number,tracked:number},server_time:number,healthy:boolean,last_sample:number,error:string,clients:string[],apps:string[],policies:Quota[]}} QuotaPlan */
 /** @type {QuotaPlan} */
 let quotaPlan;
 let quotaTicket=0;
@@ -776,9 +776,24 @@ function duration(value) {
   return [Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(part=>String(part).padStart(2,"0")).join(":");
 }
 function meterNote() {
+  if (quotaPlan.standby) return "网关待命。配置受管设备并开启流量采集后，即可新增观察。";
+  if (quotaPlan.observe_only) return "仅观察已识别连接的活跃流量，不限时、不阻断。";
   if (quotaPlan.mode==="preview") return "预览模式 · 只在内存中模拟设置与休息，不计真实流量，不执行网络限制。重启后清除。";
   if (quotaPlan.meter==="off") return "网关尚未开启流量采样，请在 gateway 模式开启采样后核对执行状态。";
   return "流量达到阈值时累计每日用时。固定倒计时开始后，即使停止使用也会继续。";
+}
+
+/** @param {Quota} item */
+function restrictionSummary(item) {
+  if (quotaPlan.mode==="preview") return "模拟限制，不影响实际网络";
+  if (item.conflict) return "地址归属冲突，已暂停执行";
+  if (!item.confirmed) return "已达限制条件，尚未确认执行";
+  if (item.native) return "爱快已确认规则 #"+item.native.rule_id+" 已开启";
+  const connections=Object.values(item.app_connections||{}).reduce((sum,count)=>sum+count,0);
+  const targets=[];
+  if (connections) targets.push(connections+" 条已识别连接");
+  if (item.flows) targets.push(item.flows+" 个目标地址");
+  return targets.length ? "已确认 DNS 拦截及 "+targets.join("、") : "仅限制 DNS 查询，暂无可单独限制的连接或目标地址";
 }
 
 /** @param {HTMLElement} card @param {Quota} item */
@@ -801,10 +816,11 @@ function tickQuota(card,item) {
   else if (preview) status="模拟启用";
   else if (quotaPlan.meter==="off") status="采样已关闭";
   else if (!quotaPlan.healthy) status="采样异常";
+  else if (quotaPlan.observe_only) status="观察中";
   else if (counting) status=left ? "倒计时中" : "等待更新";
   else if (p.clock==="elapsed" && p.session_seconds) status="等待首次命中";
-  if (p.enabled && reason) detail=preview ? "模拟限制，不影响实际网络" : item.conflict ? "地址归属冲突，已暂停执行" : confirmed ? (item.flows ? "已确认 DNS 拦截及 "+item.flows+" 个目标地址" : "仅限制 DNS 查询，暂无可独立拦截的目标地址") : "已达限制条件，尚未确认执行";
-  field("execution").textContent=detail;
+  if (p.enabled && reason) detail=restrictionSummary(item);
+  field("execution").textContent=quotaPlan.observe_only?"仅统计网络活跃时间":detail;
   field("execution").classList.toggle("warning",!!reason && !preview && !confirmed);
   field("status").textContent=status;
   field("status").classList.toggle("live",p.enabled && !reason && !preview && quotaPlan.healthy && quotaPlan.meter!=="off");
@@ -828,11 +844,14 @@ function quotaCard(item) {
   session.closest("section").hidden=!p.session_seconds;
   session.max=p.session_seconds||1;
   const clock=p.session_seconds ? (p.clock==="elapsed" ? "首次达标后固定倒计时" : "按活跃时间累计") : "";
-  field("details").textContent=[clock,p.threshold_bps ? "阈值 "+number.format(p.threshold_bps)+" 字节/秒" : "有匹配载荷即计时","最近采样 "+sampleAt(s.last_sample)].filter(Boolean).join(" · ");
+  field("details").textContent=[clock,p.video_app?p.video_app+" 连续观看估算 "+p.video_gap_seconds+" 秒窗口":"",p.threshold_bps ? "阈值 "+number.format(p.threshold_bps)+" 字节/秒" : "有匹配载荷即计时","最近采样 "+sampleAt(s.last_sample)].filter(Boolean).join(" · ");
   field("gaps").textContent=s.gaps ? (s.gap?"采样中断 · ":"")+"累计缺口 "+number.format(s.gaps)+" 次，缺失时段不补计活跃时间。" : "";
   field("gaps").className="warning";
-  action("rest").disabled=!p.enabled || !p.rest_seconds || !!item.reason;
-  action("rest").onclick=()=>confirmQuota("rest",p);
+  const onBreak=item.confirmed && s.rest_until>quotaNow();
+  action("rest").hidden=!!quotaPlan.observe_only;
+  action("rest").textContent=onBreak?"结束休息":"提前休息";
+  action("rest").disabled=!p.enabled || !p.rest_seconds || !!item.reason&&!onBreak;
+  action("rest").onclick=()=>confirmQuota(onBreak?"resume":"rest",p);
   action("delete").onclick=()=>confirmQuota("delete",p);
   action("edit").onclick=()=>editQuota(p);
   action("toggle").textContent=p.enabled?"停用":"启用";
@@ -846,23 +865,35 @@ function showQuotas(data) {
   quotaReadAt=performance.now();
   quotaPlan={...data,policies:data.policies||[]};
   const preview=data.mode==="preview";
-  byId("mode").textContent=preview?"配额预览":"旁路模式";
+  const observe=!!data.observe_only;
+  byId("mode").textContent=data.standby?"网关待命":observe?"仅观察":preview?"配额预览":"旁路模式";
   byId("mode").classList.toggle("live",!preview);
+  byId("quota-title").textContent=byId("quotas").textContent=observe?"网络观察":"使用配额";
+  byId("quota-description").textContent=observe?"按设备和应用记录今日网络活跃时间。":"同一条配额中的应用共享每日总额和分段休息。";
+  byId("new-quota").textContent=observe?"新增观察":"新增配额";
+  byId("new-quota").hidden=!!data.standby;
   const meter={ebpf:"eBPF",packet:"数据包采样",off:"采样已关闭"}[data.meter];
   const ready=!preview && data.meter!=="off" && data.healthy;
   byId("quota-meter").textContent=preview?"内存预览":data.meter==="off"?meter:meter+(ready?" · 采样正常":" · 采样异常");
   byId("quota-meter").classList.toggle("live",ready);
   byId("quota-sampled").textContent=preview ? "未连接流量计时" : "最新采样 "+sampleAt(data.last_sample);
   byId("quota-mode").textContent=meterNote();
+  if (data.inspection?.enabled) {
+    const info=data.inspection;
+    byId("quota-mode").textContent+=info.ready
+      ? " 已识别 "+number.format(info.identified)+" 条连接，当前跟踪 "+number.format(info.tracked)+" 条。"
+      : " 连接识别未就绪。";
+  }
   byId("quota-warning").textContent=data.error || "";
   const list=byId("quota-list");
   const focus=document.activeElement;
   const position=[...list.querySelectorAll("article")].findIndex(card=>card.contains(focus));
   const cards=quotaPlan.policies.map(quotaCard);
-  list.replaceChildren(...(cards.length?cards:[label("p","还没有使用配额。选择设备和应用，设置每日总额或分段休息。")]));
+  const empty=observe?"还没有观察项。选择设备和应用开始观察。":"还没有使用配额。选择设备和应用，设置每日总额或分段休息。";
+  list.replaceChildren(...(cards.length?cards:data.standby?[]:[label("p",empty)]));
   if (position>=0 && focus.dataset.action) cards[position]?.querySelector('[data-action="'+focus.dataset.action+'"]')?.focus({preventScroll:true});
   byId("new-quota").disabled=!data.clients?.length || !data.apps?.length;
-  if (byId("new-quota").disabled) byId("quota-warning").textContent+=" 请先配置受管设备和可识别应用。";
+  if (!data.standby && byId("new-quota").disabled) byId("quota-warning").textContent+=" 请先配置受管设备和可识别应用。";
 }
 
 /** @param {string} id */
@@ -912,10 +943,14 @@ byId("cancel-quota").onclick=()=>quotaDialog.close();
 
 /** @param {QuotaPolicy|null} policy */
 function editQuota(policy) {
+  const observe=!!quotaPlan.observe_only;
   const preferred=quotaPlan.clients.includes(state?.client) ? state.client : quotaPlan.clients[0];
   quotaForm.reset();
   quotaForm.dataset.policy=policy?.id || "";
-  byId("quota-heading").textContent=policy?"编辑配额":"新增配额";
+  byId("quota-heading").textContent=(policy?"编辑":"新增")+(observe?"观察":"配额");
+  byId("quota-app-label").textContent=observe?"观察应用":"受限应用";
+  byId("quota-enable-label").textContent=observe?"启用这条观察":"启用这条配额";
+  byId("save-quota").textContent=observe?"保存观察":"保存配额";
   byId("quota-form-error").textContent="";
   byId("quota-editor-note").textContent=meterNote();
   quotaChoices("quota-clients",quotaPlan.clients,policy?.clients || [preferred]);
@@ -929,6 +964,17 @@ function editQuota(policy) {
     byId("quota-clock").value=policy.clock;
     byId("quota-threshold").value=policy.threshold_bps;
     byId("quota-enabled").checked=policy.enabled;
+  }
+  byId("quota-limits").hidden=observe;
+  byId("quota-limits-note").hidden=observe;
+  byId("quota-clock").closest("label").hidden=observe;
+  byId("quota-clock-hint").hidden=observe;
+  byId("quota-daily").disabled=observe;
+  byId("quota-session").disabled=observe;
+  if (observe) {
+    byId("quota-daily").value="0";
+    byId("quota-session").value="0";
+    byId("quota-clock").value="traffic";
   }
   quotaLimits();
   searchQuotaApps();
@@ -945,9 +991,17 @@ quotaForm.onsubmit=event=>{
     threshold_bps:byId("quota-threshold").valueAsNumber, enabled:byId("quota-enabled").checked
   };
   const error=byId("quota-form-error");
+  const saved=quotaPlan.policies.find(item=>item.policy.id===input.id)?.policy;
+  if (saved?.video_app) {
+    if(input.clock!=="traffic" || !input.apps.includes(saved.video_app)){
+      error.textContent="请在家长端关闭连续观看估算后，再调整该应用或切换计时方式。";
+      return;
+    }
+    Object.assign(input,{video_app:saved.video_app,video_gap_seconds:saved.video_gap_seconds});
+  }
   if (!input.clients.length || !input.apps.length) {
     error.textContent="请至少选择一个设备地址和一个应用。";
-  } else if (!input.daily_seconds && !input.session_seconds) {
+  } else if (!quotaPlan.observe_only && !input.daily_seconds && !input.session_seconds) {
     error.textContent="每日总额和每段时长至少保留一项。";
   } else if (input.daily_seconds && input.session_seconds>input.daily_seconds) {
     error.textContent="每段时长不可超过每日总额。";
@@ -957,19 +1011,22 @@ quotaForm.onsubmit=event=>{
     mutateQuota("save",input);
   }
 };
-/** @param {"rest"|"delete"} action @param {QuotaPolicy} policy */
+/** @param {"rest"|"resume"|"delete"} action @param {QuotaPolicy} policy */
 function confirmQuota(action,policy) {
   const rest=action==="rest";
-  const verb=rest?"提前休息":"删除配额";
-  byId("question").textContent=rest?"现在开始休息？":"删除这条配额？";
+  const resume=action==="resume";
+  const until=quotaPlan.policies.find(item=>item.policy.id===policy.id)?.state.rest_until;
+  const verb=resume?"结束休息":rest?"提前休息":quotaPlan.observe_only?"删除观察项":"删除配额";
+  byId("question").textContent=resume?"现在结束本次休息？":rest?"现在开始休息？":quotaPlan.observe_only?"删除这条观察项？":"删除这条配额？";
   byId("impact").textContent=policy.clients.join(" · ");
   byId("affected").replaceChildren(...policy.apps.map(name=>label("span",name)));
   byId("policy-note").hidden=false;
-  byId("policy-note").textContent=(rest?"所选应用将提前休息 "+policy.rest_seconds/60+" 分钟，保留今日已用时长。":"将移除此配额和对应计时记录，其他拦截策略保留。")+(quotaPlan.mode==="preview"?" 此次操作仅在内存中演示。":"");
+  byId("policy-note").textContent=(resume?"保留今日已用时长和其他限制，下一段从匹配流量达标时开始。":rest?"所选应用将提前休息 "+policy.rest_seconds/60+" 分钟，保留今日已用时长。":"将移除此配额和对应计时记录，其他拦截策略保留。")+(quotaPlan.mode==="preview"?" 此次操作仅在内存中演示。":"");
+  if (quotaPlan.observe_only) byId("policy-note").textContent="将删除该观察项和对应的活跃时间记录。";
   byId("apply").textContent="确认"+verb;
   byId("apply").onclick=()=>{
     byId("confirm").close();
-    if (!byId("quotas-panel").hidden) mutateQuota(action,{id:policy.id});
+    if (!byId("quotas-panel").hidden) mutateQuota(action,resume?{id:policy.id,rest_until:until}:{id:policy.id});
   };
   byId("confirm").showModal();
   byId("cancel").focus();
@@ -977,7 +1034,7 @@ function confirmQuota(action,policy) {
 /** @param {QuotaPolicy} a @param {QuotaPolicy} b */
 function sameQuota(a,b) {
   return a.daily_seconds===b.daily_seconds && a.session_seconds===b.session_seconds &&
-    a.rest_seconds===b.rest_seconds && a.clock===b.clock && a.threshold_bps===b.threshold_bps && a.enabled===b.enabled &&
+    a.rest_seconds===b.rest_seconds && a.clock===b.clock && a.video_app===b.video_app && a.video_gap_seconds===b.video_gap_seconds && a.threshold_bps===b.threshold_bps && a.enabled===b.enabled &&
     a.clients.length===b.clients.length && a.clients.every(ip=>b.clients.includes(ip)) &&
     a.apps.length===b.apps.length && a.apps.every(name=>b.apps.includes(name));
 }
@@ -986,7 +1043,7 @@ function pollQuotas() {
     quotaTimer=setTimeout(()=>{
       if (quotaDialog.open || byId("confirm").open || document.hidden) pollQuotas();
       else readQuotas();
-    },5000);
+    },1000);
   }
 }
 async function readQuotas() {
@@ -1007,7 +1064,7 @@ async function readQuotas() {
     }
   }
 }
-/** @param {"save"|"rest"|"delete"} action @param {QuotaPolicy|{id:string}} body */
+/** @param {"save"|"rest"|"resume"|"delete"} action @param {QuotaPolicy|{id:string,rest_until?:number}} body */
 async function mutateQuota(action,body) {
   const ticket=++quotaTicket;
   clearTimeout(quotaTimer);
@@ -1028,10 +1085,10 @@ async function mutateQuota(action,body) {
     if (ticket!==quotaTicket) return;
     showQuotas(data);
     const found=quotaPlan.policies.find(({policy})=>policy.id===savedID);
-    const verified=action==="delete" ? !found : action==="rest" ? found?.reason==="rest" : found && sameQuota(body,found.policy);
+    const verified=action==="delete" ? !found : action==="resume" ? found?.state.rest_until===0 && found?.reason!=="rest" : action==="rest" ? found?.reason==="rest" : found && sameQuota(body,found.policy);
     if (!savedID || !verified) throw new Error("回读状态与请求不符，请刷新配额核对。");
     if (quotaDialog.open) quotaDialog.close();
-    const text={save:"配额已保存",delete:"配额已删除",rest:found?.state.rest_until?"已记录提前休息":"已登记休息请求，等待执行"};
+    const text={save:data.observe_only?"观察设置已保存":"配额已保存",resume:"本次休息已结束，今日已用时长保留",delete:data.observe_only?"观察项已删除":"配额已删除",rest:found?.state.rest_until?"已记录提前休息":"已登记休息请求，等待执行"};
     receipt.textContent=(data.mode==="preview"?"模拟 · ":"")+text[action]+"，已核对。";
   } catch (err) {
     if (ticket===quotaTicket) error.textContent=(sent?"已提交，未能确认结果。":"操作失败。")+err.message;

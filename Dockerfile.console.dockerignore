@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!LICENSE
+!cmd/console/*.go
+!frontend/index.html
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
+!frontend/src/*.ts
+!frontend/src/*.tsx
+!frontend/src/*.css
+!frontend/public/app-icon.svg
+!frontend/public/manifest.webmanifest

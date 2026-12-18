@@ -5,6 +5,7 @@
 !/*.go
 !internal/
 !internal/**/*.go
+!internal/session/*.h
 !internal/gateway/gateway.sh
 !web/
 !web/index.html

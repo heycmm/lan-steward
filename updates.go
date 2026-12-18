@@ -25,11 +25,12 @@ type jobStatus struct {
 }
 
 type updateStatus struct {
-	Managed  bool        `json:"managed"`
-	Source   string      `json:"source"`
-	Revision int64       `json:"revision"`
-	Updated  string      `json:"updated"`
-	Jobs     []jobStatus `json:"jobs"`
+	Standalone bool        `json:"standalone,omitempty"`
+	Managed    bool        `json:"managed"`
+	Source     string      `json:"source"`
+	Revision   int64       `json:"revision"`
+	Updated    string      `json:"updated"`
+	Jobs       []jobStatus `json:"jobs"`
 }
 
 // Only the container control plane owns the scheduler. Neither demo nor
@@ -56,10 +57,13 @@ func readiness(id string) string {
 	case "subscribe":
 		return ""
 	case "collect":
-		cfg := sourceConfig()
+		cfg, err := sourceConfig()
+		if err != nil {
+			return "请检查爱快只读采集的凭据文件和权限。"
+		}
 		base, err := url.Parse(cfg.BaseURL)
 		if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || cfg.Token == "" {
-			return "仅维护端需要。在 steward.env 配置 IKUAI_URL 和 IKUAI_TOKEN 后重建容器。"
+			return "仅维护端需要。请配置爱快地址和只读凭据文件。"
 		}
 		return ""
 	case "publish":
@@ -80,6 +84,10 @@ func (s *service) updates() updateStatus {
 	if !data.Updated.IsZero() {
 		out.Updated = data.Updated.Format(time.RFC3339)
 	}
+	if standalone() {
+		out.Standalone = true
+		return out
+	}
 	if s.tasks == nil {
 		for _, j := range scheduler.DefaultJobs() {
 			out.Jobs = append(out.Jobs, jobStatus{Job: j, Reason: "仅 Docker 实例可设置"})
@@ -94,6 +102,10 @@ func (s *service) updates() updateStatus {
 }
 
 func (s *service) updateAPI(w http.ResponseWriter, r *http.Request) {
+	if standalone() {
+		http.Error(w, "独立网关已关闭外部更新、采集和发布", http.StatusForbidden)
+		return
+	}
 	if s.tasks == nil {
 		http.Error(w, "请在 Docker 审阅或旁路模式中管理定时任务", http.StatusForbidden)
 		return
@@ -160,22 +172,23 @@ func (s *service) runUpdate(ctx context.Context, id string) (string, error) {
 		}
 		return fmt.Sprintf("已验签并载入版本 %d，共 %d 个应用", data.Document.Revision, len(data.Document.Rules)), nil
 	case "collect":
-		if err := collectLocal(ctx); err != nil {
+		batch, err := fetchPrivate(ctx)
+		if err != nil {
 			slog.Error("private label collection failed", "error", err)
 			return "", errors.New("爱快采集失败，请检查 API 权限、TLS 证书和网络连接")
 		}
 		current, err := storedSnapshot()
 		if err == nil {
-			current, err = withLocalCatalog(current)
+			current = mergeLocal(current, batch.local)
 		}
 		if err == nil {
-			err = s.reloadPrivate(current)
+			err = s.reloadPrivate(current, batch)
 		}
 		if err != nil {
 			slog.Error("private labels retained for inspection", "error", err)
 			return "", errors.New("采集完成但新分类与本地策略不兼容，运行中的规则保持不变")
 		}
-		return "分类与域名候选已保存在本机，未发布私有数据", nil
+		return fmt.Sprintf("爱快目录 %d 项，已识别 %d 个应用 ID，%d 个域名候选。新域名需审核。", len(batch.local.Entries), batch.ids, len(batch.candidates)), nil
 	case "publish":
 		revision, err := publisher.Publish(ctx)
 		if err != nil {
@@ -200,7 +213,7 @@ func (s *service) installUpdate(data *snapshot) error {
 	if err := s.validateBlocks(idx); err != nil {
 		return err
 	}
-	next, err := publish(data, s.cfg.Hosts, s.index.reviewed)
+	next, err := publish(&idx.data, s.cfg.Hosts, s.index.reviewed)
 	if err != nil {
 		return err
 	}
@@ -208,7 +221,7 @@ func (s *service) installUpdate(data *snapshot) error {
 	return nil
 }
 
-func (s *service) reloadPrivate(current snapshot) error {
+func (s *service) reloadPrivate(current snapshot, collected collection) error {
 	s.edits.Lock()
 	defer s.edits.Unlock()
 	if err := trusted(current.Document, &s.index.data.Document); err != nil {
@@ -224,7 +237,11 @@ func (s *service) reloadPrivate(current snapshot) error {
 	if err := validateStoredBlocks(idx); err != nil {
 		return err
 	}
+	if err := collected.store(); err != nil {
+		return err
+	}
 	s.swapIndex(idx)
+	s.stageLocked(collected.candidates, time.Now())
 	return nil
 }
 

@@ -16,6 +16,8 @@ type scope struct{ Client, Category string }
 type counter struct{ Queries, Refused int64 }
 
 type service struct {
+	router    *nativeSource
+	native    []*nativeTimer
 	usage     *usageState
 	quotaDeny map[appKey]bool
 	panel     consoleBinding

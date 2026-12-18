@@ -48,6 +48,8 @@ gateway() {
     trap stop_gateway EXIT
     trap 'exit 0' TERM INT HUP
     as_app "$app" plan > "$plan"
+    STEWARD_ROUTER_MAC=$(sh "$plan" router-mac)
+    export STEWARD_ROUTER_MAC
     case "${STEWARD_METER:-packet}" in
         off) su-exec 10001:10001 "$app" serve & ;;
         packet|ebpf) "$app" supervise & ;;

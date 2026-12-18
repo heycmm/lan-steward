@@ -6,6 +6,8 @@ export LC_ALL=C
 iface='@IFACE@'
 addr='@ADDRESS@'
 upstream='@UPSTREAM@'
+router='@ROUTER@'
+routed='@ROUTED@'
 tag='@TAG@'
 state=/run/lan-steward-gateway
 conf=/proc/sys/net/ipv4/conf
@@ -20,8 +22,27 @@ exec 9>"$state.lock"
 flock -n 9 || fail "Another gateway operation is running"
 
 reachable() {
-    neighbors=$(ip -4 neigh show to "$upstream" dev "$iface") || fail "Cannot read IPv4 neighbors"
+    neighbors=$(ip -4 neigh show to "$1" dev "$iface") || fail "Cannot read IPv4 neighbors"
     printf '%s\n' "$neighbors" | awk '$NF=="REACHABLE" || $NF=="PERMANENT" { ok=1 } END { exit !ok }'
+}
+
+check_peer() {
+    route=$(ip -4 route get "$1") || fail "Cannot route to $2"
+    printf '%s\n' "$route" | awk -v dev="$iface" '
+        { for (i=1;i<NF;i++) { if ($i=="via") indirect=1; if ($i=="dev" && $(i+1)==dev) direct=1 } }
+        END { exit !(direct && !indirect) }
+    ' || fail "$2 must be directly connected through $iface"
+    if ! reachable "$1"; then
+        command -v ping >/dev/null || fail "Install iputils-ping to check $2"
+        ping -4 -n -I "$iface" -c 2 -W 1 "$1" >/dev/null || reachable "$1" || fail "$2 unreachable on $iface"
+    fi
+}
+
+peer_address() {
+    neighbors=$(ip -4 neigh show to "$1" dev "$iface") || fail "Cannot read IPv4 neighbors"
+    mac=$(printf '%s\n' "$neighbors" | awk '{ for(i=1;i<NF;i++) if ($i=="lladdr") {print $(i+1);exit} }')
+    printf '%s\n' "$mac" | grep -Eq '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$' || fail "Cannot identify $2 Ethernet peer"
+    printf '%s\n' "$mac"
 }
 
 preflight() {
@@ -39,14 +60,11 @@ preflight() {
         BEGIN { split(clients, a, ", "); for (i in a) blocked[a[i]]=1 }
         { for (i=1;i<NF;i++) if ($i=="via" && ($(i+1) in blocked)) exit 1 }
     ' || fail "The VM default gateway must not be a managed client"
-    route=$(ip -4 route get "$upstream")
-    printf '%s\n' "$route" | awk -v dev="$iface" '
-        { for (i=1;i<NF;i++) { if ($i=="via") indirect=1; if ($i=="dev" && $(i+1)==dev) direct=1 } }
-        END { exit !(direct && !indirect) }
-    ' || fail "Upstream must be directly connected through $iface"
-    if ! reachable; then
-        command -v ping >/dev/null || fail "Install iputils-ping to check the upstream"
-        ping -4 -n -I "$iface" -c 2 -W 1 "$upstream" >/dev/null || reachable || fail "Upstream unreachable on $iface"
+    check_peer "$upstream" Upstream
+    if [ -n "$routed" ]; then
+        check_peer "$router" Router
+        router_mac=$(peer_address "$router" router)
+        [ "$router_mac" = "${STEWARD_ROUTER_MAC:-$router_mac}" ] || fail "Router address changed during startup"
     fi
     sockets=$(ss -4 -H -lnut)
     printf '%s\n' "$sockets" | awk -v a="$addr" '
@@ -66,27 +84,51 @@ preflight() {
 
 # Keep the local routing rule at priority 0. DNS DNAT resolves locally before policy routing.
 install_firewall() {
+    loop_guard=
+    routed_guard=
+    if [ "@LAN_ACCESS@" = true ] || [ -n "$routed" ]; then
+        # Do not bounce an upstream frame back out the same next hop.
+        # Normal replies are addressed to our own SNAT address at this hook.
+        peer_mac=$(peer_address "$upstream" upstream)
+        loop_guard="add rule ip lan_steward mark_$tag iifname \"$iface\" ether saddr $peer_mac ip daddr != @LAN@ counter drop comment \"ls_loop_guard\""
+    fi
+    if [ -n "$routed" ]; then
+        [ "$router_mac" != "$peer_mac" ] || fail "Router and upstream must have distinct Ethernet addresses"
+        # Reject impersonation before connection tracking, DNS DNAT and forwarding.
+        routed_guard="add chain ip lan_steward routed_guard { type filter hook prerouting priority raw; policy accept; }
+add rule ip lan_steward routed_guard ip saddr $routed iifname != \"$iface\" counter drop
+add rule ip lan_steward routed_guard ip saddr $routed ether saddr != $router_mac counter drop
+add rule ip lan_steward routed_guard ip saddr $routed ip daddr $routed counter drop"
+    fi
     nft -f - <<NFT
 create table ip lan_steward
-add set ip lan_steward clients { type ipv4_addr; elements = { @CLIENTS@ }; }
+add set ip lan_steward clients { type ipv4_addr;@CLIENT_ELEMENTS@ }
+@PEER_TABLE@
+$routed_guard
 add set ip lan_steward denied_flows { type ipv4_addr . ipv4_addr; size 8192; }
+add set ip lan_steward denied_connections { type ipv4_addr . ipv4_addr . inet_proto . inet_service . inet_service; size 8192; }
 add chain ip lan_steward mark_$tag { type filter hook prerouting priority mangle; policy accept; }
-add rule ip lan_steward mark_$tag iifname "$iface" ip saddr @clients ip daddr != @LAN@ meta mark set 0x4c530101
+$loop_guard
+add rule ip lan_steward mark_$tag iifname "$iface" meta pkttype host ip saddr @FORWARD_SET@ ip daddr != @LAN@ ip daddr != { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/3 } meta mark set 0x4c530101
 add chain ip lan_steward dns { type nat hook prerouting priority dstnat; policy accept; }
 add rule ip lan_steward dns iifname "$iface" ip saddr @clients udp dport 53 counter dnat to $addr:1053
 add rule ip lan_steward dns iifname "$iface" ip saddr @clients tcp dport 53 counter dnat to $addr:1053
+@LAN_DNS@
 add chain ip lan_steward local_dns { type filter hook input priority filter; policy accept; }
-add rule ip lan_steward local_dns ip daddr $addr meta l4proto { tcp, udp } th dport 1053 ip saddr != @clients counter drop
+add rule ip lan_steward local_dns ip daddr $addr meta l4proto { tcp, udp } th dport 1053 ip saddr != @FORWARD_SET@ counter drop
+add rule ip lan_steward local_dns ip daddr $addr meta l4proto { tcp, udp } th dport 1053 ip saddr != @clients ct original proto-dst != 53 counter drop
 add chain ip lan_steward transit { type filter hook forward priority filter; policy accept; }
+add rule ip lan_steward transit iifname "$iface" meta l4proto { tcp, udp } ip saddr . ip daddr . meta l4proto . th sport . th dport @denied_connections counter drop comment "ls_l7_out"
+add rule ip lan_steward transit oifname "$iface" meta l4proto { tcp, udp } ip daddr . ip saddr . meta l4proto . th dport . th sport @denied_connections counter drop comment "ls_l7_in"
 add rule ip lan_steward transit iifname "$iface" ip saddr . ip daddr @denied_flows counter drop
 add rule ip lan_steward transit oifname "$iface" ip daddr . ip saddr @denied_flows counter drop
-add rule ip lan_steward transit iifname "$iface" oifname "$iface" ip daddr @clients ct direction reply ct state { established, related } ct status snat counter accept
+add rule ip lan_steward transit iifname "$iface" oifname "$iface" ip daddr @FORWARD_SET@ ct direction reply ct state { established, related } ct status snat counter accept
 add rule ip lan_steward transit iifname "$iface" ip saddr @clients meta l4proto { tcp, udp } th dport 53 counter drop
-add rule ip lan_steward transit iifname "$iface" oifname "$iface" ip saddr @clients ip daddr != @LAN@ meta mark 0x4c530101 rt nexthop $upstream ct direction original ct state { new, established, related } counter accept
+add rule ip lan_steward transit iifname "$iface" oifname "$iface" ip saddr @FORWARD_SET@ ip daddr != @LAN@ meta mark 0x4c530101 rt nexthop $upstream ct direction original ct state { new, established, related } counter accept
 add rule ip lan_steward transit iifname "$iface" counter drop
 add rule ip lan_steward transit oifname "$iface" counter drop
 add chain ip lan_steward outbound { type nat hook postrouting priority srcnat; policy accept; }
-add rule ip lan_steward outbound iifname "$iface" oifname "$iface" ip saddr @clients meta mark 0x4c530101 counter snat to $addr
+add rule ip lan_steward outbound iifname "$iface" oifname "$iface" ip saddr @FORWARD_SET@ meta mark 0x4c530101 counter snat to $addr
 NFT
 }
 
@@ -123,6 +165,10 @@ down() {
         ip -4 route del default via "$upstream" dev "$iface" table 53753 proto 195
         rm "$state/route"
     fi
+    if [ -f "$state/return" ]; then
+        ip -4 route del "$routed/32" via "$router" dev "$iface" table main proto 195
+        rm "$state/return"
+    fi
     rm "$state/tag"
     rmdir "$state"
 }
@@ -136,6 +182,16 @@ begin_setup() {
 }
 
 install_rules() {
+    if [ -n "$routed" ]; then
+        # Only own this host route. Do not replace any existing route or default.
+        ip -4 route add "$routed/32" via "$router" dev "$iface" table main proto 195
+        : > "$state/return"
+        route=$(ip -4 route get "$routed" from "$addr")
+        printf '%s\n' "$route" | awk -v dev="$iface" -v router="$router" '
+            { for (i=1;i<NF;i++) { if ($i=="via" && $(i+1)==router) via=1; if ($i=="dev" && $(i+1)==dev) direct=1 } }
+            END { exit !(direct && via) }
+        ' || fail "Cannot verify routed client return path"
+    fi
     ip -4 route add default via "$upstream" dev "$iface" table 53753 proto 195
     : > "$state/route"
     ip -4 rule add pref 1 iif "$iface" fwmark 0x4c530101 lookup 53753
@@ -181,6 +237,12 @@ container_up() {
 }
 
 case "${1:-}" in
+    router-mac)
+        if [ -n "$routed" ]; then
+            check_peer "$router" Router
+            peer_address "$router" router
+        fi
+        ;;
     up) vm_up ;;
     container-up) container_up ;;
     down) down ;;
@@ -191,5 +253,5 @@ case "${1:-}" in
         ip -4 route show table 53753
         nft list table ip lan_steward
         ;;
-    *) fail "Usage: $0 up|container-up|down|status" ;;
+    *) fail "Usage: $0 up|container-up|down|status|router-mac" ;;
 esac

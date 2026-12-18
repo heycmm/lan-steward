@@ -130,17 +130,30 @@ func read(ctx context.Context, cfg Config, roots *x509.CertPool) ([]Record, erro
 }
 
 func getPage(ctx context.Context, client *http.Client, endpoint, token string, page int) (results, error) {
+	raw, err := getResults(ctx, client, endpoint, token, page)
+	if err != nil {
+		return results{}, err
+	}
+	var out results
+	if json.Unmarshal(raw, &out) != nil {
+		return results{}, errors.New("HTTP 200: invalid v4 results")
+	}
+	return out, nil
+}
+
+// The API uses "data" for incompatible row types on different endpoints.
+func getResults(ctx context.Context, client *http.Client, endpoint, token string, page int) (json.RawMessage, error) {
 	address := fmt.Sprintf("%s?page=%d&limit=%d", endpoint, page, pageSize)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return results{}, errors.New("invalid request URL")
+		return nil, errors.New("invalid request URL")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	for attempt := 1; ; attempt++ {
 		result, retryable, err := fetch(client, req)
 		if ctx.Err() != nil {
-			return results{}, ctx.Err()
+			return nil, ctx.Err()
 		}
 		if !retryable || attempt >= 3 {
 			return result, err
@@ -148,38 +161,41 @@ func getPage(ctx context.Context, client *http.Client, endpoint, token string, p
 		slog.WarnContext(ctx, "retrying iKuai GET", "path", req.URL.Path, "page", page, "attempt", attempt, "error", err)
 		select {
 		case <-ctx.Done():
-			return results{}, ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 		}
 	}
 }
 
-func fetch(client *http.Client, req *http.Request) (results, bool, error) {
+func fetch(client *http.Client, req *http.Request) (json.RawMessage, bool, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		var certErr *tls.CertificateVerificationError
 		if errors.As(err, &certErr) {
-			return results{}, false, errors.New("TLS certificate verification failed, check server name and trust store")
+			return nil, false, errors.New("TLS certificate verification failed, check server name and trust store")
 		}
-		return results{}, true, errors.New("HTTPS request failed, check gateway connectivity and timeout")
+		return nil, true, errors.New("HTTPS request failed, check gateway connectivity and timeout")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return results{}, resp.StatusCode >= 500 || resp.StatusCode == 429, fmt.Errorf("unexpected HTTP %d", resp.StatusCode)
+		return nil, resp.StatusCode >= 500 || resp.StatusCode == 429, fmt.Errorf("unexpected HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return results{}, true, errors.New("HTTP 200: interrupted response")
+		return nil, true, errors.New("HTTP 200: interrupted response")
 	}
 	if len(body) > maxBody {
-		return results{}, false, errors.New("HTTP 200: response exceeds 2 MiB")
+		return nil, false, errors.New("HTTP 200: response exceeds 2 MiB")
 	}
-	var data envelope
+	var data struct {
+		Code    *int            `json:"code"`
+		Results json.RawMessage `json:"results"`
+	}
 	if err := json.Unmarshal(body, &data); err != nil || data.Code == nil {
-		return results{}, false, errors.New("HTTP 200: invalid v4 response envelope")
+		return nil, false, errors.New("HTTP 200: invalid v4 response envelope")
 	}
 	if *data.Code != 0 {
-		return results{}, false, fmt.Errorf("HTTP 200: iKuai API code %d", *data.Code)
+		return nil, false, fmt.Errorf("HTTP 200: iKuai API code %d", *data.Code)
 	}
 	return data.Results, false, nil
 }

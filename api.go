@@ -12,29 +12,32 @@ import (
 
 	"lansteward/internal/advisor"
 	"lansteward/internal/catalog"
+	"lansteward/internal/quota"
 )
 
 //go:embed web/*
 var assets embed.FS
 
 type status struct {
-	Blocked  []string  `json:"blocked"`
-	Upstream string    `json:"upstream"`
-	DNS      string    `json:"dns"`
-	Source   string    `json:"source"`
-	Version  string    `json:"version"`
-	Revision int64     `json:"revision"`
-	Preview  bool      `json:"preview"`
-	Demo     bool      `json:"demo"`
-	Clients  []string  `json:"clients"`
-	Client   string    `json:"client"`
-	Rows     []row     `json:"rows"`
-	Model    bool      `json:"model"`
-	Budget   int64     `json:"budget"`
-	Warning  string    `json:"warning"`
-	Updated  time.Time `json:"updated"`
-	Total    int       `json:"total"`
-	Mapped   int       `json:"mapped"`
+	NativeClients []string  `json:"native_clients,omitempty"`
+	LANAccess     bool      `json:"lan_access"`
+	Blocked       []string  `json:"blocked"`
+	Upstream      string    `json:"upstream"`
+	DNS           string    `json:"dns"`
+	Source        string    `json:"source"`
+	Version       string    `json:"version"`
+	Revision      int64     `json:"revision"`
+	Preview       bool      `json:"preview"`
+	Demo          bool      `json:"demo"`
+	Clients       []string  `json:"clients"`
+	Client        string    `json:"client"`
+	Rows          []row     `json:"rows"`
+	Model         bool      `json:"model"`
+	Budget        int64     `json:"budget"`
+	Warning       string    `json:"warning"`
+	Updated       time.Time `json:"updated"`
+	Total         int       `json:"total"`
+	Mapped        int       `json:"mapped"`
 }
 
 type input struct {
@@ -57,17 +60,17 @@ func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		client := r.URL.Query().Get("client")
-		if client == "" {
+		if client == "" && len(s.cfg.Clients) > 0 {
 			client = s.cfg.Clients[0]
 		}
-		if !slices.Contains(s.cfg.Clients, client) {
+		if !slices.Contains(s.cfg.Clients, client) && !(client == "" && s.standby()) {
 			http.Error(w, "未知设备", 400)
 			return
 		}
 		s.mu.Lock()
 		idx, warning := s.index, s.warning
 		s.mu.Unlock()
-		send(w, status{Blocked: s.blockedApps(client), Upstream: s.cfg.Upstream, DNS: s.cfg.DNS,
+		send(w, status{NativeClients: s.nativeClients(), LANAccess: s.cfg.LANAccess, Blocked: s.blockedApps(client), Upstream: s.cfg.Upstream, DNS: s.cfg.DNS,
 			Source: idx.data.Source, Version: idx.version, Revision: idx.data.Document.Revision,
 			Demo: s.demo, Preview: s.preview, Clients: s.cfg.Clients, Client: client, Rows: s.summary(client, time.Now()), Model: s.model.Endpoint != "", Budget: s.cfg.Budget, Warning: warning, Updated: idx.data.Updated, Total: len(idx.data.Entries), Mapped: len(idx.domains)})
 	})
@@ -76,10 +79,11 @@ func (s *service) handler() http.Handler {
 		idx := s.index
 		s.mu.Unlock()
 		send(w, struct {
-			Version string              `json:"version"`
-			Entries []catalog.Entry     `json:"entries"`
-			Domains map[string][]string `json:"domains"`
-		}{idx.version, idx.data.Entries, idx.domains})
+			Version   string              `json:"version"`
+			Entries   []catalog.Entry     `json:"entries"`
+			Domains   map[string][]string `json:"domains"`
+			Templates *templateSnapshot   `json:"ikuai,omitempty"`
+		}{idx.version, idx.data.Entries, idx.domains, idx.data.Templates})
 	})
 	mux.HandleFunc("GET /api/quotas", s.quotasHTTP)
 	mux.HandleFunc("POST /api/quotas/{action}", s.quotasHTTP)
@@ -103,7 +107,7 @@ func (s *service) handler() http.Handler {
 			if q := s.usage; q != nil && q.socket != nil {
 				q.mu.Lock()
 				elapsed := time.Now().Unix() - q.last
-				ok := q.good && elapsed >= 0 && elapsed <= 7 && q.err == ""
+				ok := q.good && elapsed >= 0 && elapsed <= quota.MaxSampleAge && q.err == ""
 				q.mu.Unlock()
 				if !ok {
 					http.Error(w, "sampler not ready", 503)
@@ -120,6 +124,14 @@ func (s *service) handler() http.Handler {
 			http.Error(w, "请从本地控制台发起操作", 403)
 			return
 		}
+		if observeOnly() && r.Method == http.MethodPost {
+			switch r.URL.Path {
+			case "/api/quotas/save", "/api/quotas/delete", "/api/check":
+			default:
+				http.Error(w, "当前仅观察计时，已禁用限制操作", http.StatusForbidden)
+				return
+			}
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -130,6 +142,10 @@ func (s *service) mutate(w http.ResponseWriter, r *http.Request) {
 	d.DisallowUnknownFields()
 	if d.Decode(&body) != nil || d.Decode(new(any)) != io.EOF || !slices.Contains(s.cfg.Clients, body.Client) {
 		http.Error(w, "无效的设备或请求", 400)
+		return
+	}
+	if s.nativeClient(body.Client) {
+		http.Error(w, "该设备由爱快管理，请在配额中操作", 409)
 		return
 	}
 	switch r.PathValue("method") {

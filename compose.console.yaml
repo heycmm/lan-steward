@@ -1,0 +1,48 @@
+# Overlay for compose.gateway.yaml. Match the gateway's published loopback port.
+services:
+  admin:
+    image: ${STEWARD_UI_IMAGE:-lan-steward-console:local}
+    pull_policy: ${STEWARD_UI_PULL_POLICY:-${STEWARD_PULL_POLICY:-never}}
+    build:
+      context: .
+      dockerfile: Dockerfile.console
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_started
+    ports:
+      - "${STEWARD_ADMIN_IP:?Set the management host IPv4 address}:${STEWARD_ADMIN_PORT:-18085}:8443"
+    environment:
+      STEWARD_ADDRESS: "${STEWARD_ADDRESS:?Set the reserved gateway IP}"
+      STEWARD_CONSOLE_PORT: "${STEWARD_CONSOLE_PORT:-8788}"
+      STEWARD_ADMIN_USER: "${STEWARD_ADMIN_USER:?Set the administrator username}"
+      STEWARD_ADMIN_CIDR: "${STEWARD_ADMIN_CIDR:?Set the management network}"
+      STEWARD_ADMIN_VPN_IP: "${STEWARD_ADMIN_VPN_IP:-}"
+      STEWARD_ORIGIN: "${STEWARD_ADMIN_SCHEME:-https}://${STEWARD_ADMIN_IP:?Set the management host IPv4 address}:${STEWARD_ADMIN_PORT:-18085}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - console:/run/console:ro
+      - sessions:/sessions
+      # UID 10001 needs password.hash and, for HTTPS, console.crt and console.key.
+      - type: bind
+        source: ${STEWARD_PRIVATE_DIR:?Set the private TLS and bcrypt directory}
+        target: /private
+        read_only: true
+        bind:
+          create_host_path: false
+      # Empty directories are valid until optional snapshots or the APK arrive.
+      - "${STEWARD_INVENTORY_DIR:-./.state/console/inventory}:/inventory:ro"
+      - "${STEWARD_DOWNLOADS_DIR:-./.state/console/downloads}:/downloads:ro"
+      - "${STEWARD_LOGS_DIR:-./.state/console/logs}:/logs:ro"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  sessions:

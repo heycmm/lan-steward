@@ -1,0 +1,8 @@
+[
+  {
+    "name": "本地视频示例",
+    "category": "休闲娱乐",
+    "subcategory": "视频软件",
+    "hosts": ["stream.video.example.test"]
+  }
+]

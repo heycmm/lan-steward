@@ -1,0 +1,18 @@
+# Optional admin for compose.gateway.yaml + compose.standalone.yaml.
+# Keep inventory, download and log sources from other installations out.
+services:
+  admin:
+    extends:
+      file: compose.console.yaml
+      service: admin
+    volumes: !override
+      - console:/run/console:ro
+      - sessions:/sessions
+      - type: bind
+        source: ${STEWARD_PRIVATE_DIR:?Set a separate admin credentials directory}
+        target: /private
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  sessions:

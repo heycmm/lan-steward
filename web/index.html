@@ -48,7 +48,7 @@
   </section>
   <section id="quotas-panel" hidden>
     <div class="title">
-      <div><h1>使用配额</h1><p>同一条配额中的应用共享每日总额和分段休息。</p></div>
+      <div><h1 id="quota-title">使用配额</h1><p id="quota-description">同一条配额中的应用共享每日总额和分段休息。</p></div>
       <div class="inputs"><button id="refresh-quotas">刷新</button><button class="primary" id="new-quota" disabled>新增配额</button></div>
     </div>
     <section class="panel quota-health" aria-label="流量采样状态">
@@ -155,28 +155,28 @@
   <form id="quota-form">
     <fieldset>
       <legend>设备 IPv4</legend>
-      <p>仅合并同一终端的多个地址。不同终端请分别创建配额。</p>
+      <p>仅合并同一终端的多个地址。不同终端请分别设置。</p>
       <div id="quota-clients" class="quota-picker"></div>
     </fieldset>
     <fieldset>
-      <legend>受限应用</legend>
-      <input type="search" id="quota-search" aria-label="搜索受限应用" placeholder="搜索应用名称" autocomplete="off">
+      <legend id="quota-app-label">受限应用</legend>
+      <input type="search" id="quota-search" aria-label="搜索应用名称" placeholder="搜索应用名称" autocomplete="off">
       <p id="quota-selected" aria-live="polite"></p>
       <div id="quota-apps" class="quota-picker"></div>
       <p id="quota-empty" hidden>没有匹配的应用。</p>
     </fieldset>
-    <div class="quota-inputs">
+    <div class="quota-inputs" id="quota-limits">
       <label>每日总额（分钟）<input id="quota-daily" type="number" min="0" max="1440" value="120" required></label>
       <label>每段时长（分钟）<input id="quota-session" type="number" min="0" max="1440" value="30" required></label>
       <label>段间休息（分钟）<input id="quota-rest" type="number" min="1" max="1440" value="15" required></label>
     </div>
-    <p>每日总额或每段时长填 0 可关闭对应限制，至少保留一项。</p>
+    <p id="quota-limits-note">每日总额或每段时长填 0 可关闭对应限制，至少保留一项。</p>
     <div class="quota-inputs">
       <label>分段计时方式<select id="quota-clock"><option value="elapsed">首次命中后固定倒计时</option><option value="traffic">只累计活跃时间</option></select></label>
       <label>流量阈值（字节/秒）<input id="quota-threshold" type="number" min="0" max="1000000000" value="1024" required></label>
     </div>
     <p id="quota-clock-hint"></p>
-    <label class="toggle"><input id="quota-enabled" type="checkbox" role="switch" checked>启用这条配额</label>
+    <label class="toggle"><input id="quota-enabled" type="checkbox" role="switch" checked><span id="quota-enable-label">启用这条配额</span></label>
     <p id="quota-editor-note"></p>
     <p id="quota-form-error" class="warning" role="alert"></p>
     <div class="actions"><button id="cancel-quota" type="button">取消</button><button id="save-quota" class="primary" type="submit">保存配额</button></div>

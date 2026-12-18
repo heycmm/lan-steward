@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"lansteward/internal/gateway"
+
 	"github.com/miekg/dns"
 	"golang.org/x/sync/errgroup"
 )
@@ -79,7 +81,7 @@ func TestObserveForwardedAnswers(t *testing.T) {
 	waitTCP(t, upstream)
 	addr := port(t)
 	group.Go(func() error {
-		return Serve(ctx, addr, upstream, []string{"127.0.0.1"}, func(string, string) bool { return false }, observe)
+		return Serve(ctx, addr, upstream, []string{"127.0.0.1"}, gateway.PeerSet{}, func(string, string) bool { return false }, observe)
 	})
 	waitTCP(t, addr)
 	client := dns.Client{Net: "tcp", Timeout: time.Second}

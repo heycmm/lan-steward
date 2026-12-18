@@ -1,0 +1,22 @@
+# Stack after compose.gateway.yaml. Use a separate project and state volume.
+name: lan-steward-standalone
+services:
+  gateway:
+    env_file: !reset []
+    environment:
+      STEWARD_STANDALONE: "true"
+      STEWARD_OBSERVE_ONLY: "${STEWARD_OBSERVE_ONLY:-false}"
+      STEWARD_INSPECT: ndpi
+      STEWARD_CONNECTION_ONLY: "true"
+      STEWARD_LOCAL_SESSION: "${STEWARD_LOCAL_SESSION:-compare}"
+      STEWARD_LOCAL_WINDOW_SECONDS: "${STEWARD_LOCAL_WINDOW_SECONDS:-20}"
+      STEWARD_LOCAL_APPS_FILE: "${STEWARD_LOCAL_APPS_FILE:-}"
+    volumes: !override
+      - state:/app/.state
+      - console:/run/console
+      - type: bind
+        source: "${STEWARD_RULES_DIR:-./deploy/standalone}"
+        target: /run/local-apps
+        read_only: true
+        bind:
+          create_host_path: false

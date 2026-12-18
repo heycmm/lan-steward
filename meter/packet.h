@@ -7,7 +7,7 @@
 
 static int attach_packet(int fd, const struct selection *sel)
 {
-    struct sock_filter code[2 * MAX_CLIENTS + 96];
+    struct sock_filter code[2 * MAX_CLIENTS + 112];
     unsigned n = 0;
 #define ST(op, val) code[n++] = (struct sock_filter)BPF_STMT((op), (val))
 #define J(op, val, yes, no) code[n++] = (struct sock_filter)BPF_JUMP((op), (val), (yes), (no))
@@ -38,6 +38,7 @@ static int attach_packet(int fd, const struct selection *sel)
         ST(BPF_JMP | BPF_JA, 2 * (sel->count - i - 1) + 1);
     }
     REJECT();
+    n += routed_peer_filter(code + n, sel->routed);
     ST(BPF_MISC | BPF_TXA, 0);
     ST(BPF_ALU | BPF_AND | BPF_K, ntohl(sel->mask));
     SKIP_IF(BPF_JEQ | BPF_K, ntohl(sel->network));
@@ -100,7 +101,7 @@ static int count_prefix(struct bucket *table, unsigned *used,
     unsigned header = prefix[23] == PROTO_UDP ? UDP_PREFIX : TCP_PREFIX;
     if (!pos || end <= pos || size != pos + header)
         return 0;
-    unsigned bytes = payload(prefix + pos, prefix[23], end - pos);
+    unsigned bytes = payload(prefix + pos, end - pos, direction == PACKET_HOST, &key);
     if (!bytes)
         return 0;
     __u32 h = 2166136261u;

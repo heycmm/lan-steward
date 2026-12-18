@@ -33,6 +33,11 @@ type checkpoint struct {
 }
 
 type usageState struct {
+	local     localPlan
+	sessions  map[string]localRun
+	activity  map[string]activity
+	inspect   *inspection
+	refresh   chan struct{}
 	mu        sync.Mutex
 	mode      string
 	lan       netip.Prefix
@@ -50,21 +55,40 @@ type usageState struct {
 	overflow bool
 }
 
+func validatePolicy(p quota.Policy) error {
+	if observeOnly() {
+		return quota.ValidateObservation(p)
+	}
+	return quota.Validate(p)
+}
+
 func (s *service) validateLimits(items []allowance, idx *index) error {
 	if len(items) > 256 {
 		return errors.New("最多允许 256 条配额")
+	}
+	if err := s.validateNative(items); err != nil {
+		return err
 	}
 	ids := map[string]bool{}
 	taken := map[appKey]bool{}
 	for _, a := range items {
 		p := a.Policy
-		if err := quota.Validate(p); err != nil {
+		if err := validatePolicy(p); err != nil {
 			return err
+		}
+		if observeOnly() && (a.State.RestUntil != 0 || a.State.Pending || a.State.Deadline != 0 || a.State.Frozen) {
+			return errors.New("观察模式不能加载已有的休息或限制状态，请使用独立数据卷")
 		}
 		if ids[p.ID] {
 			return errors.New("配额编号重复")
 		}
 		ids[p.ID] = true
+		if s.isNative(p.ID) {
+			continue
+		}
+		if s.usage != nil && s.usage.local.applies(p) && len(p.Apps) > 500 {
+			return errors.New("本地会话计时每条配额最多支持 500 个应用")
+		}
 		for _, c := range p.Clients {
 			if !slices.Contains(s.cfg.Clients, c) {
 				return errors.New("配额中有未接入的设备，请核对客户名单")
@@ -85,13 +109,25 @@ func (s *service) validateLimits(items []allowance, idx *index) error {
 }
 
 func (s *service) initQuotas() error {
-	q := &usageState{mode: "off", flows: make(map[meter.Pair]lease)}
+	q := &usageState{activity: make(map[string]activity), mode: "off", flows: make(map[meter.Pair]lease)}
 	s.usage = q
 	if s.demo || s.preview {
 		return nil
 	}
+	if !s.standby() {
+		local, err := readLocalPlan()
+		if err != nil {
+			return err
+		}
+		q.local = local
+	}
+	q.sessions = make(map[string]localRun)
 	q.lan = netip.MustParsePrefix(s.cfg.Address)
 	if os.Getenv("STEWARD_METER_PIPE") == "1" {
+		if os.Getenv("STEWARD_INSPECT") == "ndpi" {
+			q.inspect = newInspection()
+			q.refresh = make(chan struct{}, 1)
+		}
 		q.mode = os.Getenv("STEWARD_METER")
 		if q.mode == "" {
 			q.mode = "packet"
@@ -104,7 +140,7 @@ func (s *service) initQuotas() error {
 	}
 	data, err := os.ReadFile(quotaFile)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return s.validateNative(nil)
 	}
 	if err != nil {
 		return err
@@ -116,7 +152,7 @@ func (s *service) initQuotas() error {
 	if err := s.validateLimits(cp.Items, s.index); err != nil {
 		return err
 	}
-	if q.mode == "off" && slices.ContainsFunc(cp.Items, func(a allowance) bool { return a.Policy.Enabled }) {
+	if q.mode == "off" && slices.ContainsFunc(s.localQuotas(cp.Items), func(a allowance) bool { return a.Policy.Enabled }) {
 		return errors.New("enabled quotas require the gateway traffic meter")
 	}
 	now := time.Now().Unix()
@@ -131,12 +167,15 @@ func (s *service) initQuotas() error {
 		if err != nil || !meter.ValidRemote(ip, q.lan) || !slices.Contains(s.cfg.Clients, v.Client) {
 			return errors.New("invalid retained destination")
 		}
+		if q.local.connectionOnly || s.nativeClient(v.Client) {
+			continue
+		}
 		if max(v.Until, v.Hold) > now {
 			q.flows[v.Pair] = v
 		}
 	}
 	q.items = cp.Items
-	_, s.quotaDeny = scopeOf(q.items, now)
+	_, s.quotaDeny = scopeOf(s.localQuotas(q.items), now)
 	return nil
 }
 
@@ -155,7 +194,8 @@ func (s *service) saveQuota(items []allowance, hints []lease) error {
 // readback, even if the meter is temporarily silent. Caller holds usage.mu.
 func (s *service) reconcile(next []allowance, now int64, save bool) error {
 	q := s.usage
-	pairs, hints, denied := s.destinations(next, now)
+	local := s.localQuotas(next)
+	pairs, hints, denied := s.destinations(local, now)
 	if save {
 		if err := s.saveQuota(next, hints); err != nil {
 			q.err = err.Error()
@@ -166,25 +206,37 @@ func (s *service) reconcile(next []allowance, now int64, save bool) error {
 	s.mu.Lock()
 	s.quotaDeny = denied
 	s.mu.Unlock()
-	needs := slices.ContainsFunc(next, func(a allowance) bool { return !a.Conflict && a.State.Pending && a.Policy.Enabled })
-	if q.socket != nil && (!q.confirmed || needs || !slices.Equal(q.applied, pairs) || now-q.checked >= 30) {
+	connections := s.connectionLimits(now)
+	connectionsChanged := q.inspect != nil && !slices.Equal(q.inspect.applied, connections)
+	needs := slices.ContainsFunc(local, func(a allowance) bool { return !a.Conflict && a.State.Pending && a.Policy.Enabled })
+	if q.socket != nil && (!q.confirmed || needs || connectionsChanged || !slices.Equal(q.applied, pairs) || now-q.checked >= 30) {
 		if _, err := os.Stat("/run/gateway-ready"); err != nil || q.last == 0 {
 			q.confirmed = false
 			return nil
 		}
-		if err := meter.Replace(q.socket, pairs); err != nil {
+		if err := meter.Replace(q.socket, pairs, connections); err != nil {
 			slog.Error("quota confirmation failed", "error", err, "pairs", len(pairs))
 			q.err = "内核拦截尚未确认，正在重试"
 			q.confirmed = false
 			return nil
 		}
+		if q.inspect != nil {
+			q.inspect.applied = connections
+		}
 		q.applied = pairs
 		q.checked = now
+	}
+	// A DNS refusal alone is insufficient to confirm a connection-level
+	// break when the classifier is unavailable.
+	if needs && q.local.connectionOnly && (q.inspect == nil || !q.inspect.ready) {
+		q.confirmed = false
+		q.err = "连接识别尚未就绪，等待确认阻断"
+		return nil
 	}
 	if needs {
 		confirmed := slices.Clone(next)
 		for i, a := range confirmed {
-			if !a.Conflict {
+			if !a.Conflict && !s.isNative(a.Policy.ID) {
 				ackAt := now
 				if q.socket != nil {
 					ackAt = time.Now().Unix()
@@ -204,19 +256,32 @@ func (s *service) reconcile(next []allowance, now int64, save bool) error {
 	return nil
 }
 
+// An elapsed session follows its persisted deadline. Heartbeats are only
+// durable when entering or leaving a gap, or another field also changes.
+func needsCheckpoint(prior, current allowance) bool {
+	a, b := prior.State, current.State
+	if a.Deadline > 0 && a.Deadline == b.Deadline {
+		a.SessionUsed = b.SessionUsed
+	}
+	if a.LastSample != 0 && b.LastSample != 0 {
+		a.LastSample = b.LastSample
+	}
+	return a != b || prior.Conflict != current.Conflict || prior.MAC != current.MAC
+}
+
 func (s *service) advance(batch *meter.Sample, now int64) error {
 	q := s.usage
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	next := slices.Clone(q.items)
 	var observedTraffic observed
-	missed := q.socket != nil && q.last > 0 && now-q.last > 7
+	missed := q.socket != nil && q.last > 0 && now-q.last > quota.MaxSampleAge
 	if batch != nil {
 		s.mu.Lock()
 		observedTraffic = s.attribute(*batch, now)
 		s.mu.Unlock()
 		q.heartbeat = now
-		if batch.At <= 0 || batch.At < now-2 || batch.At > now+1 {
+		if batch.At <= 0 || batch.At < now-2 || batch.At > now+1 || (q.local.connectionOnly && (q.inspect == nil || !q.inspect.ready)) {
 			observedTraffic.valid = false
 		}
 		q.good = observedTraffic.valid
@@ -226,6 +291,9 @@ func (s *service) advance(batch *meter.Sample, now int64) error {
 	}
 	persist := false
 	for i, item := range next {
+		if s.isNative(item.Policy.ID) {
+			continue
+		}
 		before := item.State
 		switch {
 		case batch != nil:
@@ -233,21 +301,31 @@ func (s *service) advance(batch *meter.Sample, now int64) error {
 			if observedTraffic.valid {
 				sampleAt = batch.At
 			}
-			item = samplePolicy(item, observedTraffic, sampleAt)
+			var live activity
+			id := item.Policy.ID
+			if item.Policy.Enabled && q.local.applies(item.Policy) {
+				var err error
+				var r localRun
+				r = q.sessions[id]
+				item, live, r, err = r.sample(q.local, item, observedTraffic, sampleAt, q.activity[id])
+				if err != nil {
+					return fmt.Errorf("local session measurement: %w", err)
+				}
+				q.sessions[id] = r
+			} else {
+				item, live = samplePolicy(item, observedTraffic, sampleAt, q.activity[id])
+			}
+			q.activity[id] = live
 		case missed && !before.Gap:
+			if r, ok := q.sessions[item.Policy.ID]; ok {
+				q.sessions[item.Policy.ID] = r.reset("采样中断，已清除候选")
+			}
 			item.State = quota.Sample(item.Policy, item.State, now, 0, false)
 		default:
 			item.State = quota.Tick(item.Policy, item.State, now)
 		}
 		next[i] = item
-		a, b := before, item.State
-		// An elapsed window derives current usage from its persisted deadline.
-		if a.Deadline > 0 && a.Deadline == b.Deadline {
-			a.SessionUsed = b.SessionUsed
-		}
-		if a != b || item.Conflict != q.items[i].Conflict || item.MAC != q.items[i].MAC {
-			persist = true
-		}
+		persist = persist || needsCheckpoint(q.items[i], item)
 	}
 	if err := s.reconcile(next, now, persist); err != nil {
 		return err
@@ -284,12 +362,22 @@ func (s *service) runQuotas(ctx context.Context) error {
 			}
 		}()
 	}
+	var refresh <-chan time.Time
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-q.refresh:
+			if refresh == nil {
+				refresh = time.After(20 * time.Millisecond)
+			}
+		case <-refresh:
+			refresh = nil
+			if err := s.advance(nil, time.Now().Unix()); err != nil {
+				return err
+			}
 		case batch, ok := <-samples:
 			if !ok {
 				return errors.New("traffic sampler closed or returned invalid metadata")

@@ -105,7 +105,17 @@ func storedSnapshot() (snapshot, error) {
 	return subscriptionSnapshot(doc, "GitHub 签名规则库", cached.Updated), nil
 }
 
-// A private catalog can supply AppIDs and additional labels, never subscription domains.
+type templateSnapshot struct {
+	ikuai.PolicyTemplates
+	Captured int64 `json:"captured"`
+}
+type privateCatalog struct {
+	Entries   []catalog.Entry   `json:"entries"`
+	Updated   time.Time         `json:"updated"`
+	Templates *templateSnapshot `json:"ikuai,omitempty"`
+}
+
+// Private catalog entries label rules but cannot add a new executable mapping.
 func withLocalCatalog(data snapshot) (snapshot, error) {
 	raw, err := os.ReadFile(catalogFile)
 	if errors.Is(err, os.ErrNotExist) {
@@ -114,12 +124,15 @@ func withLocalCatalog(data snapshot) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	var local struct {
-		Entries []catalog.Entry `json:"entries"`
-	}
+	var local privateCatalog
 	if err := json.Unmarshal(raw, &local); err != nil || len(local.Entries) == 0 {
 		return snapshot{}, errors.New("invalid local iKuai label cache")
 	}
+	return mergeLocal(data, local), nil
+}
+
+func mergeLocal(data snapshot, local privateCatalog) snapshot {
+	data.Templates = local.Templates
 	byName := make(map[string]int, len(data.Entries))
 	for i, e := range data.Entries {
 		byName[e.Name] = i
@@ -135,60 +148,80 @@ func withLocalCatalog(data snapshot) (snapshot, error) {
 		}
 	}
 	data.Entries = entries
-	return data, nil
+	return data
 }
 
-// collectLocal is an explicit publisher-side task. It has no access to the public repository.
-func collectLocal(ctx context.Context) error {
-	src := sourceConfig()
+type collection struct {
+	local      privateCatalog
+	candidates []ikuai.Candidate
+	ids        int
+}
+
+func fetchPrivate(ctx context.Context) (collection, error) {
+	src, err := sourceConfig()
+	if err != nil {
+		return collection{}, err
+	}
 	if src.BaseURL == "" || src.Token == "" {
-		return errors.New("collect requires a configured iKuai source")
+		return collection{}, errors.New("collect requires a configured iKuai source")
 	}
 	labels, err := catalog.Fetch(ctx)
 	if err != nil {
-		return err
+		return collection{}, err
 	}
 	rows, err := ikuai.Read(ctx, src)
 	if err != nil {
-		return err
+		return collection{}, err
 	}
 	if len(rows) == 0 {
-		return errors.New("empty router summary, not replacing local evidence")
+		return collection{}, errors.New("empty router summary, not replacing local evidence")
 	}
-	merged, err := catalog.Merge(labels, rows)
+	entries, err := catalog.Merge(labels, rows)
 	if err != nil {
-		return err
+		return collection{}, err
 	}
 	candidates, err := ikuai.Candidates(ctx, src)
 	if err != nil {
-		return err
+		return collection{}, err
 	}
-	data, err := storedSnapshot()
-	if err != nil {
-		return err
-	}
-	idx, err := compile(data, nil)
-	if err != nil {
-		return err
-	}
-	known, conflicts := 0, 0
-	for _, item := range candidates {
-		app := idx.match(item.Domain)
-		if app.Name == item.Name {
-			known++
-		} else if app.Name != "" {
-			conflicts++
+	var templates *templateSnapshot
+	if os.Getenv("IKUAI_TEMPLATES") == "1" {
+		raw, err := ikuai.Templates(ctx, src)
+		if err != nil {
+			return collection{}, err
 		}
+		templates = &templateSnapshot{PolicyTemplates: raw, Captured: time.Now().Unix()}
 	}
-	if err := writePrivate(candidateFile, candidates); err != nil {
+	return collection{local: privateCatalog{Updated: time.Now().UTC(), Entries: entries, Templates: templates}, candidates: candidates, ids: len(rows)}, nil
+}
+
+func (c collection) store() error {
+	if err := writePrivate(candidateFile, c.candidates); err != nil {
 		return err
 	}
-	if err := writePrivate(catalogFile, struct {
-		Updated time.Time       `json:"updated"`
-		Entries []catalog.Entry `json:"entries"`
-	}{time.Now().UTC(), merged}); err != nil {
+	if err := writePrivate(catalogFile, c.local); err != nil {
 		return fmt.Errorf("local catalog: %w", err)
 	}
-	slog.Info("private iKuai cross-check", "labels", len(merged), "observed_ids", len(rows), "local_candidates", len(candidates), "same_app", known, "other_label", conflicts)
+	slog.Info("private iKuai cross-check", "labels", len(c.local.Entries), "observed_ids", c.ids, "local_candidates", len(c.candidates))
 	return nil
+}
+
+// CLI imports run under the single-writer state lock.
+func collectLocal(ctx context.Context) error {
+	c, err := fetchPrivate(ctx)
+	if err != nil {
+		return err
+	}
+	current, err := storedSnapshot()
+	if err != nil {
+		return err
+	}
+	list, err := loadReviewed()
+	if err != nil {
+		return err
+	}
+	if _, err = withReviews(mergeLocal(current, c.local), nil, list); err != nil {
+		return err
+	}
+	return c.store()
 }

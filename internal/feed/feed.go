@@ -67,7 +67,9 @@ func ValidDomain(host string) bool {
 	return true
 }
 
-func validLabel(s string) bool {
+// ValidLabel accepts printable UTF-8 with no surrounding whitespace.
+// A field that is mandatory must also be checked for a nonempty value.
+func ValidLabel(s string) bool {
 	return utf8.ValidString(s) && strings.TrimSpace(s) == s && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0 && !strings.ContainsRune(s, utf8.RuneError)
 }
 
@@ -78,7 +80,7 @@ func validate(p Payload) error {
 	names := make(map[string]bool)
 	owners := make(map[string]int)
 	for i, r := range p.Rules {
-		if r.Name == "" || r.Category == "" || !validLabel(r.Name) || !validLabel(r.Category) || !validLabel(r.Subcategory) {
+		if r.Name == "" || r.Category == "" || !ValidLabel(r.Name) || !ValidLabel(r.Category) || !ValidLabel(r.Subcategory) {
 			return fmt.Errorf("feed rule %d has an invalid application or category label", i+1)
 		}
 		if names[r.Name] {
@@ -185,7 +187,7 @@ func Decode(data []byte) (Document, error) {
 	if d.Decode(&doc) != nil || d.Decode(new(json.RawMessage)) != io.EOF {
 		return Document{}, errors.New("expected one feed JSON document with known fields")
 	}
-	if err := checkKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
+	if err := CheckKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
 		return Document{}, err
 	}
 	if _, err := signature(doc.Signature); err != nil {
@@ -197,8 +199,9 @@ func Decode(data []byte) (Document, error) {
 	return doc, nil
 }
 
-// Run only on already decoded documents, whose nesting is bounded by the schema.
-func checkKeys(d *json.Decoder) error {
+// CheckKeys rejects duplicate and noncanonical field names in one JSON value.
+// Call it only after decoding a schema that already bounds the nesting depth.
+func CheckKeys(d *json.Decoder) error {
 	tok, err := d.Token()
 	if err != nil {
 		return err
@@ -213,13 +216,13 @@ func checkKeys(d *json.Decoder) error {
 				return errors.New("feed contains duplicate or noncanonical field names")
 			}
 			seen[name] = true
-			if err := checkKeys(d); err != nil {
+			if err := CheckKeys(d); err != nil {
 				return err
 			}
 		}
 	case json.Delim('['):
 		for d.More() {
-			if err := checkKeys(d); err != nil {
+			if err := CheckKeys(d); err != nil {
 				return err
 			}
 		}

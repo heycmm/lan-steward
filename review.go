@@ -74,9 +74,19 @@ func loadReviewed() ([]mapping, error) {
 
 // A catalog refresh may add names, but cannot silently retarget an approval.
 func withReviews(data snapshot, manual map[string]string, list []mapping) (*index, error) {
+	data, err := withLocalApps(data)
+	if err != nil {
+		return nil, err
+	}
 	hosts := maps.Clone(manual)
 	if hosts == nil {
 		hosts = make(map[string]string)
+	}
+	for host, app := range data.localHosts {
+		if _, exists := hosts[host]; exists {
+			return nil, errors.New("local application conflicts with a configured host")
+		}
+		hosts[host] = app
 	}
 	keys := map[string]bool{}
 	for _, item := range list {
@@ -92,7 +102,7 @@ func withReviews(data snapshot, manual map[string]string, list []mapping) (*inde
 	}
 	for _, item := range list {
 		app := idx.exact[item.Domain]
-		if !specificApplication(app) || app.Category != item.Category || app.Subcategory != item.Subcategory ||
+		if idx.localNames[app.Name] || !specificApplication(app) || app.Category != item.Category || app.Subcategory != item.Subcategory ||
 			(item.ID != nil && app.ID != nil && *item.ID != *app.ID) {
 			return nil, errors.New("catalog conflicts with a reviewed classification, check approvals before syncing")
 		}
@@ -105,6 +115,10 @@ func withReviews(data snapshot, manual map[string]string, list []mapping) (*inde
 func (s *service) stage(items []ikuai.Candidate, now time.Time) {
 	s.edits.Lock()
 	defer s.edits.Unlock()
+	s.stageLocked(items, now)
+}
+
+func (s *service) stageLocked(items []ikuai.Candidate, now time.Time) {
 	q := batch{Received: len(items), Pending: []mapping{}, Expires: now.Add(15 * time.Minute)}
 	counts := map[string]int{}
 	for _, item := range items {
@@ -120,7 +134,7 @@ func (s *service) stage(items []ikuai.Candidate, now time.Time) {
 			continue
 		}
 		app, found := s.index.names[item.Name]
-		if !found {
+		if !found || s.index.localNames[item.Name] {
 			q.Excluded++
 			continue
 		}
@@ -141,7 +155,7 @@ func (s *service) source() string {
 	if s.demo {
 		return "demo"
 	}
-	if cfg := sourceConfig(); cfg.BaseURL != "" || cfg.Token != "" || cfg.ServerName != "" {
+	if os.Getenv("IKUAI_URL") != "" || os.Getenv("IKUAI_TOKEN_FILE") != "" || os.Getenv("IKUAI_TOKEN") != "" || os.Getenv("IKUAI_TLS_NAME") != "" {
 		return "gateway"
 	}
 	return "file"
@@ -234,7 +248,11 @@ func (s *service) refreshReviews(r *http.Request) error {
 			{Name: "DeepSeek", Domain: "assistant.example.org", Count: 5},
 		}
 	case "gateway":
-		records, err := ikuai.Candidates(r.Context(), sourceConfig())
+		cfg, err := sourceConfig()
+		if err != nil {
+			return err
+		}
+		records, err := ikuai.Candidates(r.Context(), cfg)
 		if err != nil {
 			return err
 		}

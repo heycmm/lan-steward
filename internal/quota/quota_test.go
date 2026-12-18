@@ -16,13 +16,13 @@ func TestElapsedWindowSurvivesIdleAndRestart(t *testing.T) {
 	if err := Validate(p); err != nil {
 		t.Fatal(err)
 	}
-	s := Sample(p, State{}, 1000, 0, true)
-	s = Sample(p, s, 1005, 499, true)
+	s := Sample(p, State{}, 1008, 0, true)
+	s = Sample(p, s, 1009, 99, true)
 	if s.Deadline != 0 || s.Used != 0 {
 		t.Fatal("low traffic started the session")
 	}
-	s = Sample(p, s, 1010, 500, true)
-	s = Sample(p, s, 1015, 0, true)
+	s = Sample(p, s, 1010, 100, true)
+	s = Sample(p, s, 1011, 0, true)
 	data, err := json.Marshal(s)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestElapsedWindowSurvivesIdleAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = Restart(p, restored, 1027)
-	if s.Deadline != 1040 || s.SessionUsed != 17 || s.Used != 5 || s.LastSample != 0 || s.Gaps != 1 {
+	if s.Deadline != 1040 || s.SessionUsed != 17 || s.Used != 1 || s.LastSample != 0 || s.Gaps != 1 {
 		t.Fatalf("lost or overcharged elapsed window: %+v", s)
 	}
 	s = Sample(p, s, 1040, 0, false)
@@ -45,41 +45,41 @@ func TestElapsedWindowSurvivesIdleAndRestart(t *testing.T) {
 		t.Fatalf("break was shortened or extended: %+v", s)
 	}
 	s = Tick(p, s, 1070)
-	if s.Used != 5 || s.SessionUsed != 0 || Reason(p, s, 1070) != "" {
+	if s.Used != 1 || s.SessionUsed != 0 || Reason(p, s, 1070) != "" {
 		t.Fatalf("invalid release: %+v", s)
 	}
 }
 
 func TestTrafficSamplingSkipsGaps(t *testing.T) {
 	p := testPolicy()
-	p.DailySeconds, p.SessionSeconds, p.ThresholdBPS, p.Clock = 0, 10, 0, ClockTraffic
+	p.DailySeconds, p.SessionSeconds, p.ThresholdBPS, p.Clock = 0, 2, 0, ClockTraffic
 	if err := Validate(p); err != nil {
 		t.Fatal(err)
 	}
 	s := Sample(p, State{}, 1000, 800, true)
-	s = Sample(p, s, 1005, 0, true)
+	s = Sample(p, s, 1001, 0, true)
+	s = Sample(p, s, 1002, 500, true)
+	s = Sample(p, s, 1002, 500, true)
+	s = Sample(p, s, 1003, 500, false)
+	s = Sample(p, s, 1004, 500, false)
+	s = Sample(p, s, 1005, 500, true)
 	s = Sample(p, s, 1010, 500, true)
-	s = Sample(p, s, 1010, 500, true)
-	s = Sample(p, s, 1015, 500, false)
-	s = Sample(p, s, 1020, 500, false)
-	s = Sample(p, s, 1025, 500, true)
-	s = Sample(p, s, 1033, 500, true)
-	s = Sample(p, s, 1030, 500, true)
-	if s.Gaps != 3 || s.SessionUsed != 5 || s.Deadline != 0 || s.Pending {
+	s = Sample(p, s, 1009, 500, true)
+	if s.Gaps != 3 || s.SessionUsed != 1 || s.Deadline != 0 || s.Pending {
 		t.Fatalf("gap or duplicate sample was charged: %+v", s)
 	}
-	s = Sample(p, s, 1035, 1, true)
-	if !s.Pending || Reason(p, s, 1035) != "rest" {
+	s = Sample(p, s, 1010, 1, true)
+	if !s.Pending || Reason(p, s, 1010) != "rest" {
 		t.Fatal("active intervals did not accumulate")
 	}
 }
 
 func TestDailyAndRestCrossBeijingMidnight(t *testing.T) {
 	p := testPolicy()
-	p.DailySeconds, p.SessionSeconds, p.Clock = 10, 10, ClockTraffic
+	p.DailySeconds, p.SessionSeconds, p.Clock = 2, 2, ClockTraffic
 	midnight := time.Date(2026, 5, 4, 16, 0, 0, 0, time.UTC).Unix()
-	s := Sample(p, State{}, midnight-15, 0, true)
-	s = Sample(p, s, midnight-10, 500, true)
+	s := Sample(p, State{}, midnight-7, 0, true)
+	s = Sample(p, s, midnight-6, 500, true)
 	s = Sample(p, s, midnight-5, 500, true)
 	s = Confirm(p, s, midnight-5)
 	if Reason(p, s, midnight-5) != "rest" {
@@ -94,8 +94,8 @@ func TestDailyAndRestCrossBeijingMidnight(t *testing.T) {
 	if err := Validate(p); err != nil {
 		t.Fatal(err)
 	}
-	s = Sample(p, State{}, midnight-15, 0, true)
-	s = Sample(p, s, midnight-10, 500, true)
+	s = Sample(p, State{}, midnight-7, 0, true)
+	s = Sample(p, s, midnight-6, 500, true)
 	s = Sample(p, s, midnight-5, 500, true)
 	if Reason(p, s, midnight-1) != "daily" || Reason(p, s, midnight) != "" {
 		t.Fatal("daily limit did not expire at Beijing midnight")
@@ -116,5 +116,68 @@ func TestDisableFreezesAndRestIsIdempotent(t *testing.T) {
 	s = Rest(p, s, 1117)
 	if s.RestUntil != 1136 || s.Pending {
 		t.Fatalf("manual rest was extended: %+v", s)
+	}
+}
+
+func TestResumeBindsToCurrentBreakAndKeepsDailyCap(t *testing.T) {
+	p := testPolicy()
+	s := State{Day: date(1000), RestUntil: 1100, Used: p.DailySeconds, SessionUsed: 30, Gaps: 3}
+	if got, err := EndRest(p, s, 1099, 1000); err == nil || got != s {
+		t.Fatal("stale confirmation changed a newer break")
+	}
+	next, err := EndRest(p, s, 1100, 1000)
+	if err != nil || next.Used != s.Used || next.Gaps != 3 || next.RestUntil != 0 || Reason(p, next, 1000) != "daily" {
+		t.Fatal("daily cap bypassed or accounting changed")
+	}
+	if _, err := EndRest(p, next, 1100, 1001); err == nil {
+		t.Fatal("replayed confirmation was accepted")
+	}
+}
+
+func TestClockSwitchCarriesOnlyMeasuredTime(t *testing.T) {
+	fixed := testPolicy()
+	active := fixed
+	active.Clock = ClockTraffic
+	s := Sample(fixed, State{Used: 17}, 1000, 0, true)
+	s = Sample(fixed, s, 1001, 900, true)
+	s = Sample(fixed, s, 1002, 80, true)
+	s = Sample(fixed, s, 1003, 0, true)
+	s = Reconfigure(fixed, active, s, 1025)
+	if s.LastCharged != 1001 || s.Deadline != 0 || s.SessionUsed != 1 || s.Used != 18 {
+		t.Fatalf("incorrect clock migration: %+v", s)
+	}
+	s = Sample(active, s, 1026, 0, true)
+	s = Sample(active, s, 1027, 900, true)
+	s = Reconfigure(active, fixed, s, 1027)
+	s = Reconfigure(fixed, active, s, 1035)
+	if s.LastCharged != 1027 || s.Deadline != 0 || s.SessionUsed != 2 || s.Used != 19 {
+		t.Fatalf("switch lost activity: %+v", s)
+	}
+}
+
+func TestVideoLimitsAndReset(t *testing.T) {
+	p := testPolicy()
+	p.Clock, p.VideoApp, p.VideoGapSeconds = ClockTraffic, p.Apps[0], 120
+	if err := Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	s := State{Day: date(1000), Used: 56, SessionUsed: 27, LastSample: 1000, LastCharged: 1000}
+	s, n := CreditGap(p, s, 1000, 20)
+	if !s.Pending || n != 3 || s.Used != 59 || s.SessionUsed != 30 || s.EstimatedSession != 3 || s.EstimatedToday != 3 {
+		t.Fatalf("session limit not enforced: %+v", s)
+	}
+	s = Confirm(p, s, 1000)
+	s, err := EndRest(p, s, s.RestUntil, 1003)
+	if err != nil || s.EstimatedSession != 0 || s.EstimatedToday != 3 || s.Used != 59 {
+		t.Fatal("manual resume changed the daily estimate")
+	}
+	s.Used, s.LastSample, s.LastCharged = 89, 1010, 1010
+	s, n = CreditGap(p, s, 1010, 20)
+	if n != 1 || s.Used != 90 || s.EstimatedToday != 4 || Reason(p, s, 1010) != "daily" {
+		t.Fatalf("daily limit not enforced: %+v", s)
+	}
+	s = Tick(p, s, 1010+86400)
+	if s.EstimatedToday != 0 || s.EstimatedSession != 0 || s.Used != 0 {
+		t.Fatal("day rollover retained exhausted quota")
 	}
 }

@@ -1,0 +1,27 @@
+.apk-page{max-width:900px;margin:auto}
+.apk-page .heading .link{gap:6px;min-height:40px}
+.apk-grid{display:flex;align-items:center;gap:clamp(22px,4vw,55px);padding:clamp(22px,3vw,40px)}
+.apk-info{flex:1;min-width:0}
+.apk-info header,.apk-build,.apk-info li,.apk-scan b,.apk-link button{display:flex;gap:10px;align-items:center}
+.apk-info header{gap:15px}
+.apk-info h2{font-size:22px}
+.apk-info p,.apk-info summary,.apk-info code{font-size:13px;color:var(--muted);margin-top:13px;overflow-wrap:anywhere}
+.apk-build{margin:20px 0;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.apk-build span+span{border-left:1px solid var(--border);padding-left:10px}
+.apk-info ul{padding:18px 0;margin:0 0 12px;border-top:1px solid var(--border);list-style:none}
+.apk-info li{align-items:flex-start;font-size:14px;margin:7px 0}
+.apk-info li svg{margin-top:3px;color:var(--good)}
+.apk-legacy{padding:15px;background:var(--surface);border-radius:12px}
+.apk-legacy p{margin-top:6px}
+.apk-get{font-size:15px}
+.apk-scan{width:285px;padding:22px;display:grid;justify-items:center;gap:10px;background:var(--surface);border-radius:16px;text-align:center}
+.apk-scan svg[role=img],.apk-scan>svg{border-radius:10px;background:white}
+.apk-link{display:flex;gap:6px;flex-wrap:wrap;width:100%;padding-top:10px}
+.apk-link input{width:100%;font-size:13px;padding:10px 6px;text-align:center}
+.apk-link button{color:var(--brand);font-size:14px;gap:6px;justify-content:center;min-height:40px;width:100%}
+.apk-info summary{cursor:pointer}
+@media(max-width:970px){.apk-grid{flex-direction:column;align-items:stretch}.apk-scan{width:100%}.apk-link{max-width:320px;margin:auto}}
+@media(max-width:640px){.apk-scan{display:none}.apk-info h2{font-size:19px}.apk-grid{padding:19px}}
+.sidebar .account a.download{padding-inline:12px;gap:8px;font-size:14px}
+.sidebar .download small,.more .download small{margin-left:auto;font-variant-numeric:tabular-nums}
+@media(max-width:390px){.top .tag .apk-ver{display:none}.top .tag{padding-inline:8px}}

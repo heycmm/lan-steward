@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -13,23 +14,35 @@ import (
 )
 
 type usageView struct {
-	FlowCount int          `json:"flows"`
-	Conflict  bool         `json:"conflict"`
-	Policy    quota.Policy `json:"policy"`
-	State     quota.State  `json:"state"`
-	Reason    string       `json:"reason"`
-	Confirmed bool         `json:"confirmed"`
+	Session        *localStatus   `json:"session,omitempty"`
+	Native         *nativeStatus  `json:"native,omitempty"`
+	Activity       *activity      `json:"activity,omitempty"`
+	AppConnections map[string]int `json:"app_connections,omitempty"`
+	AppFlows       map[string]int `json:"app_flows,omitempty"`
+	FlowCount      int            `json:"flows"`
+	Conflict       bool           `json:"conflict"`
+	Policy         quota.Policy   `json:"policy"`
+	State          quota.State    `json:"state"`
+	Reason         string         `json:"reason"`
+	Confirmed      bool           `json:"confirmed"`
 }
 type quotaView struct {
-	ServerTime int64       `json:"server_time"`
-	Mode       string      `json:"mode"`
-	Meter      string      `json:"meter"`
-	Healthy    bool        `json:"healthy"`
-	LastSample int64       `json:"last_sample"`
-	Error      string      `json:"error"`
-	Clients    []string    `json:"clients"`
-	Apps       []string    `json:"apps"`
-	Policies   []usageView `json:"policies"`
+	Standby          bool             `json:"standby,omitempty"`
+	ObserveOnly      bool             `json:"observe_only,omitempty"`
+	Standalone       bool             `json:"standalone,omitempty"`
+	LocalSessionMode string           `json:"local_session_mode,omitempty"`
+	ConnectionOnly   bool             `json:"local_connection_only,omitempty"`
+	SampleSeconds    int              `json:"sample_seconds"`
+	Inspection       inspectionStatus `json:"inspection"`
+	ServerTime       int64            `json:"server_time"`
+	Mode             string           `json:"mode"`
+	Meter            string           `json:"meter"`
+	Healthy          bool             `json:"healthy"`
+	LastSample       int64            `json:"last_sample"`
+	Error            string           `json:"error"`
+	Clients          []string         `json:"clients"`
+	Apps             []string         `json:"apps"`
+	Policies         []usageView      `json:"policies"`
 }
 
 func (s *service) usageView() quotaView {
@@ -40,7 +53,7 @@ func (s *service) usageView() quotaView {
 	s.mu.Lock()
 	idx := s.index
 	s.mu.Unlock()
-	v := quotaView{ServerTime: now, Mode: "gateway", Meter: q.mode, Clients: s.cfg.Clients, Policies: []usageView{}, Error: q.err, LastSample: q.last}
+	v := quotaView{Standby: s.standby(), ObserveOnly: observeOnly(), Standalone: standalone(), LocalSessionMode: q.local.Mode, ConnectionOnly: q.local.connectionOnly, SampleSeconds: quota.SampleSeconds, ServerTime: now, Mode: "gateway", Meter: q.mode, Clients: s.cfg.Clients, Policies: []usageView{}, Error: q.err, LastSample: q.last}
 	if s.demo || s.preview {
 		v.Mode = "preview"
 	}
@@ -48,19 +61,82 @@ func (s *service) usageView() quotaView {
 		v.Apps = append(v.Apps, name)
 	}
 	slices.Sort(v.Apps)
-	v.Healthy = q.mode != "off" && q.good && q.last <= now && now-q.last <= 7 && q.err == ""
-	for _, a := range q.items {
-		reason := quota.Reason(a.Policy, a.State, now)
-		count := 0
-		s.mu.Lock()
-		for _, p := range q.applied {
-			if slices.Contains(a.Policy.Clients, p.Client) && slices.Contains(a.Policy.Apps, q.flows[p].App) {
-				count++
+	v.Healthy = q.mode != "off" && q.good && q.last <= now && now-q.last <= quota.MaxSampleAge && q.err == ""
+	if v.Standby {
+		v.Healthy = q.err == ""
+	}
+	if q.mode == "off" && len(s.native) > 0 && len(s.native) == len(s.cfg.Clients) {
+		v.Healthy = q.err == ""
+		for _, n := range s.native {
+			v.Healthy = v.Healthy && n.view.Ready && n.view.Confirmed
+			v.LastSample = max(v.LastSample, n.view.LastSample)
+		}
+	}
+	if q.local.connectionOnly && (q.inspect == nil || !q.inspect.ready) {
+		v.Healthy = false
+		v.Error = "连接识别未就绪，未识别连接暂时放行"
+	}
+	if d := q.inspect; d != nil {
+		v.Inspection = inspectionStatus{Enabled: true, Ready: d.ready, Identified: d.identified, Denied: len(d.applied)}
+		for _, x := range d.tracked {
+			if x.app != "" && x.until > now {
+				v.Inspection.Tracked++
 			}
 		}
-		s.mu.Unlock()
+	}
+	for _, a := range q.items {
+		reason := quota.Reason(a.Policy, a.State, now)
 		active := reason != "" && q.confirmed && !a.State.Pending && !a.Conflict && (a.State.RestUntil > now || a.Policy.DailySeconds > 0 && a.State.Used >= a.Policy.DailySeconds)
-		v.Policies = append(v.Policies, usageView{FlowCount: count, Conflict: a.Conflict, Policy: a.Policy, State: a.State, Reason: reason, Confirmed: active})
+		var native *nativeStatus
+		if n := s.timerFor(a.Policy.ID); n != nil {
+			view := n.status(now)
+			native = &view
+			active = reason != "" && !a.State.Pending && view.Confirmed && view.Enabled
+		}
+		var appFlows, appConnections map[string]int
+		count := 0
+		if native == nil && active && !s.preview && !s.demo && q.socket != nil {
+			if d := q.inspect; d != nil {
+				appConnections = make(map[string]int, len(a.Policy.Apps))
+				for _, name := range a.Policy.Apps {
+					appConnections[name] = 0
+				}
+				for _, f := range d.applied {
+					name := d.tracked[f].app
+					if _, ok := appConnections[name]; ok && slices.Contains(a.Policy.Clients, f.Client) {
+						appConnections[name]++
+					}
+				}
+			}
+			appFlows = make(map[string]int, len(a.Policy.Apps))
+			for _, name := range a.Policy.Apps {
+				appFlows[name] = 0
+			}
+			s.mu.Lock()
+			for _, p := range q.applied {
+				name := q.flows[p].App
+				if _, ok := appFlows[name]; ok && slices.Contains(a.Policy.Clients, p.Client) {
+					appFlows[name]++
+					count++
+				}
+			}
+			s.mu.Unlock()
+		}
+		var live *activity
+		if item, ok := q.activity[a.Policy.ID]; ok && a.Policy.Enabled && !s.preview && !s.demo && (native != nil || q.mode != "off") {
+			live = &item
+		}
+		var session *localStatus
+		if native == nil {
+			session = q.sessions[a.Policy.ID].status(q.local, a.Policy)
+			if q.local.connectionOnly && !v.Inspection.Ready {
+				active = false
+			}
+		}
+		v.Policies = append(v.Policies, usageView{Session: session, Native: native, Activity: live, AppConnections: appConnections, AppFlows: appFlows, FlowCount: count, Conflict: a.Conflict, Policy: a.Policy, State: a.State, Reason: reason, Confirmed: active})
+		if native != nil {
+			continue
+		}
 		if a.Conflict && a.Policy.Enabled {
 			v.Healthy = false
 			v.Error = "检测到 MAC 地址冲突，已暂停对应设备的配额执行，请核对固定地址"
@@ -75,9 +151,25 @@ func (s *service) usageView() quotaView {
 	return v
 }
 
-func (s *service) editQuota(action string, p quota.Policy) error {
+func (s *service) editQuota(action string, p quota.Policy, restUntil int64) error {
+	n := s.timerFor(p.ID)
+	if n == nil {
+		return s.saveEdit(action, p, restUntil)
+	}
+	n.op.Lock()
+	defer n.op.Unlock()
+	if err := s.saveEdit(action, p, restUntil); err != nil {
+		return err
+	}
+	if err := s.syncNative(context.Background(), n); err != nil {
+		return errors.New("配额已保存，爱快状态尚未确认，正在重试，请刷新核对")
+	}
+	return nil
+}
+
+func (s *service) saveEdit(action string, p quota.Policy, restUntil int64) error {
 	q := s.usage
-	if q.mode == "off" && !s.demo && !s.preview {
+	if !s.isNative(p.ID) && q.mode == "off" && !s.demo && !s.preview {
 		return errors.New("当前未启用流量采集，请检查网关的 STEWARD_METER 设置")
 	}
 	s.edits.Lock()
@@ -90,12 +182,18 @@ func (s *service) editQuota(action string, p quota.Policy) error {
 	if pos < 0 && (p.ID != "" || action != "save") {
 		return errors.New("找不到配额，请刷新")
 	}
+	if s.isNative(p.ID) && pos >= 0 {
+		old := next[pos].Policy
+		if action == "delete" || action == "save" && (!slices.Equal(old.Apps, p.Apps) || !slices.Equal(old.Clients, p.Clients) || old.VideoApp != "" && old.Clock != p.Clock || old.VideoApp != p.VideoApp) {
+			return errors.New("爱快绑定的设备、协议和已有视频估算应用不可在本地修改或删除")
+		}
+	}
 	switch action {
 	case "save":
 		if pos < 0 {
 			p.ID = rand.Text()
 		}
-		if err := quota.Validate(p); err != nil {
+		if err := validatePolicy(p); err != nil {
 			return err
 		}
 		if pos < 0 {
@@ -109,6 +207,20 @@ func (s *service) editQuota(action string, p quota.Policy) error {
 			next[pos].State = quota.Reconfigure(old.Policy, p, old.State, now)
 			next[pos].Policy = p
 		}
+	case "resume":
+		a := next[pos]
+		confirmed := q.confirmed && !a.Conflict
+		if n := s.timerFor(p.ID); n != nil {
+			confirmed = n.view.Confirmed && n.view.Enabled
+		}
+		if !confirmed {
+			return errors.New("当前限制状态未确认，请刷新后再试")
+		}
+		state, err := quota.EndRest(a.Policy, a.State, restUntil, now)
+		if err != nil {
+			return err
+		}
+		next[pos].State = state
 	case "delete":
 		next = slices.Delete(next, pos, pos+1)
 	case "rest":
@@ -123,7 +235,30 @@ func (s *service) editQuota(action string, p quota.Policy) error {
 	if err := s.validateLimits(next, s.index); err != nil {
 		return err
 	}
-	return s.reconcile(next, now, true)
+	if err := s.reconcile(next, now, true); err != nil {
+		return err
+	}
+	if n := s.timerFor(p.ID); n != nil {
+		n.meter = nativeMeter{}
+		n.pollAt = 0
+	}
+	if action == "save" || action == "delete" {
+		delete(q.sessions, p.ID)
+		delete(q.activity, p.ID)
+	}
+	if action == "resume" || action == "rest" {
+		if r, ok := q.sessions[p.ID]; ok {
+			q.sessions[p.ID] = r.reset("已清除待确认区间")
+		}
+		if a, ok := q.activity[p.ID]; ok {
+			a.anchor, a.PendingSeconds = 0, 0
+			q.activity[p.ID] = a
+		}
+	}
+	if !s.isNative(p.ID) && action == "resume" && !q.confirmed {
+		return errors.New("休息已结束，网关尚未确认更新拦截规则，请刷新核对")
+	}
+	return nil
 }
 
 func (s *service) quotasHTTP(w http.ResponseWriter, r *http.Request) {
@@ -136,11 +271,22 @@ func (s *service) quotasHTTP(w http.ResponseWriter, r *http.Request) {
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
 		d.DisallowUnknownFields()
 		var p quota.Policy
+		var restUntil int64
 		if action == "save" {
 			if d.Decode(&p) != nil {
 				http.Error(w, "请检查配额字段", 400)
 				return
 			}
+		} else if action == "resume" {
+			var target struct {
+				ID    string `json:"id"`
+				Until int64  `json:"rest_until"`
+			}
+			if d.Decode(&target) != nil || target.ID == "" || target.Until <= 0 {
+				http.Error(w, "请提供配额编号和当前休息截止时间", 400)
+				return
+			}
+			p.ID, restUntil = target.ID, target.Until
 		} else {
 			var input struct {
 				ID string `json:"id"`
@@ -155,7 +301,7 @@ func (s *service) quotasHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "配额请求包含多余内容", 400)
 			return
 		}
-		if err := s.editQuota(action, p); err != nil {
+		if err := s.editQuota(action, p, restUntil); err != nil {
 			http.Error(w, err.Error(), 409)
 			return
 		}

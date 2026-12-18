@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -73,13 +74,24 @@ func parseConfig(input io.Reader) (settings, error) {
 }
 
 type snapshot struct {
-	Document feed.Document
-	Source   string
-	Updated  time.Time
-	Entries  []catalog.Entry
+	localHosts map[string]string
+	Templates  *templateSnapshot
+	Document   feed.Document
+	Source     string
+	Updated    time.Time
+	Entries    []catalog.Entry
+}
+
+// A local pattern can only match one DNS label below a fixed site.
+// Exact host mappings and signed suffixes always take precedence.
+type hostFamily struct {
+	label *regexp.Regexp
+	app   catalog.Entry
 }
 
 type index struct {
+	localNames    map[string]bool
+	families      map[string]hostFamily
 	version       string
 	names         map[string]catalog.Entry
 	reviewed      []mapping
@@ -90,7 +102,7 @@ type index struct {
 }
 
 func compile(s snapshot, hosts map[string]string) (*index, error) {
-	idx := &index{version: rand.Text(), data: s, exact: map[string]catalog.Entry{}, suffix: map[string]catalog.Entry{}, domains: map[string][]string{}}
+	idx := &index{families: make(map[string]hostFamily), version: rand.Text(), data: s, exact: map[string]catalog.Entry{}, suffix: map[string]catalog.Entry{}, domains: map[string][]string{}}
 	byName := make(map[string]catalog.Entry, len(s.Entries))
 	for _, app := range s.Entries {
 		if app.Name == "" || app.Category == "" || byName[app.Name].Name != "" {
@@ -112,10 +124,35 @@ func compile(s snapshot, hosts map[string]string) (*index, error) {
 			idx.domains[app.Name] = append(idx.domains[app.Name], domain)
 		}
 	}
-	for host, name := range hosts {
+	keys := make([]string, 0, len(hosts))
+	for host := range hosts {
+		keys = append(keys, host)
+	}
+	slices.Sort(keys)
+	for _, host := range keys {
+		name := hosts[host]
 		app, ok := byName[name]
 		if !ok {
 			return nil, errors.New("a reviewed host refers to an unknown app, run sync and verify the application name")
+		}
+		if expr, family := strings.CutPrefix(host, "~"); family {
+			label, zone, ok := strings.Cut(expr, ".")
+			if !ok || len(label) < 3 || len(label) > 192 || !validHost(zone) || zone != strings.ToLower(zone) {
+				return nil, errors.New("invalid local DNS label pattern or parent domain")
+			}
+			if _, err := publicsuffix.EffectiveTLDPlusOne(zone); err != nil {
+				return nil, errors.New("local label pattern requires a private parent below a public suffix")
+			}
+			if _, exists := idx.families[zone]; exists {
+				return nil, errors.New("duplicate local DNS pattern for the same parent")
+			}
+			pattern, err := regexp.Compile("^(?:" + label + ")$")
+			if err != nil || pattern.MatchString("") {
+				return nil, errors.New("invalid or empty local DNS label expression")
+			}
+			idx.families[zone] = hostFamily{label: pattern, app: app}
+			idx.domains[name] = append(idx.domains[name], host)
+			continue
 		}
 		if !validHost(host) || host != strings.ToLower(host) {
 			return nil, errors.New("hosts requires lower-case ASCII domain names")
@@ -131,6 +168,13 @@ func compile(s snapshot, hosts map[string]string) (*index, error) {
 		}
 		idx.exact[host] = app
 		idx.domains[name] = append(idx.domains[name], host)
+	}
+	idx.localNames = make(map[string]bool)
+	for host, name := range s.localHosts {
+		if app := idx.matchFamily(host); app.Name != "" && app.Name != name {
+			return nil, errors.New("local application conflicts with a configured host pattern")
+		}
+		idx.localNames[name] = true
 	}
 	for _, domains := range idx.domains {
 		slices.Sort(domains)
@@ -175,6 +219,15 @@ func (i *index) match(domain string) catalog.Entry {
 			return app
 		}
 		_, name, _ = strings.Cut(name, ".")
+	}
+	return i.matchFamily(domain)
+}
+
+func (i *index) matchFamily(domain string) catalog.Entry {
+	if label, zone, ok := strings.Cut(domain, "."); ok {
+		if family, exists := i.families[zone]; exists && len(label) <= 63 && family.label.MatchString(label) {
+			return family.app
+		}
 	}
 	return catalog.Entry{}
 }

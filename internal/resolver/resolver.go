@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"lansteward/internal/gateway"
+
 	"github.com/miekg/dns"
 	"golang.org/x/sync/errgroup"
 )
@@ -22,7 +24,7 @@ func unicast(ip netip.Addr) bool {
 // Serve listens on both transports until cancellation or a server error.
 // decide and observe may run concurrently. An optional observer receives only
 // IPv4 addresses from successful replies, associated with the original question.
-func Serve(ctx context.Context, address, upstream string, clients []string, decide func(client, domain string) bool, observe func(client, domain string, ip netip.Addr, ttl uint32)) error {
+func Serve(ctx context.Context, address, upstream string, clients []string, peers gateway.PeerSet, decide func(client, domain string) bool, observe func(client, domain string, ip netip.Addr, ttl uint32)) error {
 	local, err := netip.ParseAddrPort(address)
 	if err != nil || !unicast(local.Addr()) || local.Port() == 0 {
 		return errors.New("DNS requires a specific IPv4 listen address and port")
@@ -31,8 +33,8 @@ func Serve(ctx context.Context, address, upstream string, clients []string, deci
 	if err != nil || !unicast(remote.Addr()) || remote.Port() == 0 || remote == local {
 		return errors.New("DNS requires a distinct IPv4 upstream address and port")
 	}
-	if decide == nil || len(clients) == 0 {
-		return errors.New("DNS requires a policy and explicit clients")
+	if decide == nil || len(clients) == 0 && peers.Empty() {
+		return errors.New("DNS requires a policy and explicit clients or LAN peers")
 	}
 	allowed := make(map[string]bool, len(clients))
 	for i, client := range clients {
@@ -47,12 +49,14 @@ func Serve(ctx context.Context, address, upstream string, clients []string, deci
 	slots := make(chan struct{}, 256)
 	handler := dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
 		host, _, err := net.SplitHostPort(w.RemoteAddr().String())
-		if err != nil || !allowed[host] || !ordinaryQuery(req) {
+		managed := allowed[host]
+		addr, parseErr := netip.ParseAddr(host)
+		if err != nil || parseErr != nil || (!managed && !peers.Contains(addr)) || !ordinaryQuery(req) {
 			write(w, new(dns.Msg).SetRcode(req, dns.RcodeRefused))
 			return
 		}
 		domain := strings.TrimSuffix(dns.CanonicalName(req.Question[0].Name), ".")
-		if decide(host, domain) {
+		if managed && decide(host, domain) {
 			write(w, new(dns.Msg).SetRcode(req, dns.RcodeRefused))
 			return
 		}
@@ -60,7 +64,7 @@ func Serve(ctx context.Context, address, upstream string, clients []string, deci
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 			reply := forward(lifetime, w.RemoteAddr().Network(), upstream, req)
-			if write(w, reply) && observe != nil {
+			if write(w, reply) && managed && observe != nil {
 				observeAnswers(reply, host, domain, observe)
 			}
 		default:

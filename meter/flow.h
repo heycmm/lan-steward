@@ -18,7 +18,10 @@ struct flow {
     __u32 client; // Both IPv4 addresses are in network byte order.
     __u32 remote;
     __u8 mac[6];
-    __u16 reserved;
+    __u8 proto;
+    __u8 reserved;
+    __u16 client_port; // Both ports are host-order and normalized to client direction.
+    __u16 remote_port;
 };
 
 static inline __attribute__((always_inline)) unsigned u16be(const __u8 *p)
@@ -40,16 +43,19 @@ identify(const __u8 *frame, int upload, struct flow *key)
     __builtin_memcpy(&key->client, frame + (upload ? 26 : 30), 4);
     __builtin_memcpy(&key->remote, remote, 4);
     __builtin_memcpy(key->mac, frame + (upload ? 6 : 0), 6);
+    key->proto = frame[23];
     return ETH_LEN + (frame[14] & 15u) * 4u;
 }
 
 static inline __attribute__((always_inline)) unsigned
-payload(const __u8 *transport, unsigned proto, unsigned segment)
+payload(const __u8 *transport, unsigned segment, int upload, struct flow *key)
 {
     unsigned src = u16be(transport), dst = u16be(transport + 2);
-    if (src == 53 || dst == 53 || src == 853 || dst == 853)
+    if (!src || !dst || src == 53 || dst == 53 || src == 853 || dst == 853)
         return 0;
-    if (proto == PROTO_UDP) {
+    key->client_port = upload ? src : dst;
+    key->remote_port = upload ? dst : src;
+    if (key->proto == PROTO_UDP) {
         unsigned len = u16be(transport + 4);
         return len > 8 && len <= segment ? len - 8 : 0;
     }

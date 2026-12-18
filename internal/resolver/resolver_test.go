@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"lansteward/internal/gateway"
+
 	"github.com/miekg/dns"
 	"golang.org/x/sync/errgroup"
 )
@@ -70,11 +72,16 @@ func TestForwarding(t *testing.T) {
 	decide := func(client, domain string) bool {
 		return client == "127.0.0.1" && domain == "block.test"
 	}
-	addr, denied := port(t), port(t)
-	group.Go(func() error { return Serve(ctx, addr, upstream, []string{"127.0.0.1"}, decide, nil) })
-	group.Go(func() error { return Serve(ctx, denied, upstream, []string{"192.0.2.1"}, decide, nil) })
+	addr, denied, ordinary := port(t), port(t), port(t)
+	lan := gateway.Config{Address: "127.0.0.9/24", Upstream: "127.0.0.3", Router: "127.0.0.2", LANAccess: true, Clients: []string{}}
+	group.Go(func() error { return Serve(ctx, ordinary, upstream, lan.Clients, lan.Peers(), decide, nil) })
+	group.Go(func() error { return Serve(ctx, addr, upstream, []string{"127.0.0.1"}, gateway.PeerSet{}, decide, nil) })
+	group.Go(func() error {
+		return Serve(ctx, denied, upstream, []string{"192.0.2.1"}, gateway.PeerSet{}, decide, nil)
+	})
 	waitTCP(t, addr)
 	waitTCP(t, denied)
+	waitTCP(t, ordinary)
 	for _, transport := range []string{"tcp", "udp"} {
 		client := dns.Client{Net: transport, Timeout: time.Second}
 		for _, tc := range []struct {
@@ -84,6 +91,7 @@ func TestForwarding(t *testing.T) {
 		}{
 			{addr, "allow.test.", dns.TypeA, dns.RcodeSuccess},
 			{addr, "BlocK.teSt.", dns.TypeAAAA, dns.RcodeRefused},
+			{ordinary, "BlocK.teSt.", dns.TypeAAAA, dns.RcodeSuccess},
 			{denied, "allow.test.", dns.TypeA, dns.RcodeRefused},
 			{addr, "allow.test.", dns.TypeAXFR, dns.RcodeRefused},
 			{addr, "wrong.test.", dns.TypeA, dns.RcodeServerFailure},
@@ -96,8 +104,8 @@ func TestForwarding(t *testing.T) {
 			}
 		}
 	}
-	if forwarded.Load() != 6 {
-		t.Errorf("expected two valid exchanges and four mismatched answers, got %d", forwarded.Load())
+	if forwarded.Load() != 8 {
+		t.Errorf("expected four valid exchanges and four mismatched answers, got %d", forwarded.Load())
 	}
 }
 
@@ -110,7 +118,7 @@ func TestPartialBindFailure(t *testing.T) {
 	address := busy.Addr().String()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if err := Serve(ctx, address, port(t), []string{"127.0.0.1"}, func(string, string) bool { return false }, nil); err == nil || ctx.Err() != nil {
+	if err := Serve(ctx, address, port(t), []string{"127.0.0.1"}, gateway.PeerSet{}, func(string, string) bool { return false }, nil); err == nil || ctx.Err() != nil {
 		t.Fatal("failed TCP bind must promptly stop both transports")
 	}
 	udp, err := net.ListenPacket("udp4", address)

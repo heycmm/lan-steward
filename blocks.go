@@ -21,6 +21,9 @@ const blocksFile = ".state/blocks.json"
 type blockSet map[string]map[string]catalog.Entry
 
 func (s *service) deniedLocked(client string, app catalog.Entry, now time.Time) bool {
+	if observeOnly() || s.nativeClient(client) {
+		return false
+	}
 	_, blocked := s.blocks[client][app.Name]
 	return blocked || s.quotaDeny[appKey{client, app.Name}] || s.paused[scope{client, app.Category}].After(now)
 }

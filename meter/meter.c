@@ -19,8 +19,10 @@
 #include <unistd.h>
 
 #include "flow.h"
+#include "inspect_routed.h"
 
 struct selection {
+    struct routed_peer routed;
     __u32 clients[MAX_CLIENTS], network, mask;
     unsigned count;
 };
@@ -75,9 +77,13 @@ static struct selection parse(int argc, char **argv)
         usage();
     s.mask = htonl(UINT32_MAX << (32 - bits));
     s.network &= s.mask;
+    if (routed_peer_config(&s.routed, s.mask, s.network) ||
+        (s.routed.client && strcmp(argv[1], "packet")))
+        usage();
     for (int i = 4; i < argc; i++) {
         __u32 addr;
-        if (inet_pton(AF_INET, argv[i], &addr) != 1 || (addr & s.mask) != s.network ||
+        if (inet_pton(AF_INET, argv[i], &addr) != 1 ||
+            ((addr & s.mask) != s.network && (!s.routed.client || addr != s.routed.client)) ||
             addr == s.network || addr == (s.network | ~s.mask))
             usage();
         unsigned first = ntohl(addr) >> 24;
@@ -208,8 +214,10 @@ static void emit(const struct bucket *rows, int ok)
             fail("format sample");
         const __u8 *mac = key->mac;
         printf("%s{\"client\":\"%s\",\"remote\":\"%s\","
+               "\"proto\":%u,\"client_port\":%u,\"remote_port\":%u,"
                "\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"bytes\":%llu}",
-               comma ? "," : "", client, remote, mac[0], mac[1], mac[2],
+               comma ? "," : "", client, remote, key->proto, key->client_port,
+               key->remote_port, mac[0], mac[1], mac[2],
                mac[3], mac[4], mac[5], (unsigned long long)rows[i].bytes);
         comma = 1;
     }
@@ -253,9 +261,18 @@ int main(int argc, char **argv)
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)))
         fail("bind filtered socket");
     int clock = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
-    const struct itimerspec tick = {.it_value = {.tv_sec = 5}, .it_interval = {.tv_sec = 5}};
-    if (clock < 0 || timerfd_settime(clock, 0, &tick, NULL))
-        fail("arm five-second interval");
+    // Place the first tick in the middle of the next wall second. Keep
+    // subsequent windows monotonic so scheduling jitter rarely splits a tick.
+    struct timespec wall;
+    if (clock < 0 || clock_gettime(CLOCK_REALTIME, &wall))
+        fail("sample clock");
+    const long start_ns = 1500000000L - wall.tv_nsec;
+    const struct itimerspec tick = {
+        .it_value = {.tv_sec = start_ns / 1000000000L, .tv_nsec = start_ns % 1000000000L},
+        .it_interval = {.tv_sec = 1}
+    };
+    if (timerfd_settime(clock, 0, &tick, NULL))
+        fail("arm one-second interval");
     struct pollfd fds[] = {
         {.fd = fd, .events = use_bpf ? 0 : POLLIN},
         {.fd = clock, .events = POLLIN}
