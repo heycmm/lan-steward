@@ -20,18 +20,29 @@ const blocksFile = ".state/blocks.json"
 // inherit a block only while the application still has the reviewed identity.
 type blockSet map[string]map[string]catalog.Entry
 
-func (s *service) deniedLocked(client string, app catalog.Entry, now time.Time) bool {
+func (s *service) manualDeniedLocked(client string, app catalog.Entry, now time.Time) bool {
 	if observeOnly() || s.nativeClient(client) {
 		return false
 	}
 	_, blocked := s.blocks[client][app.Name]
-	return blocked || s.quotaDeny[appKey{client, app.Name}] || s.paused[scope{client, app.Category}].After(now)
+	return blocked || s.paused[scope{client, app.Category}].After(now)
+}
+
+func (s *service) deniedLocked(client string, app catalog.Entry, now time.Time) bool {
+	if observeOnly() || s.nativeClient(client) {
+		return false
+	}
+	return s.manualDeniedLocked(client, app, now) || s.quotaDeny[appKey{client, app.Name}]
 }
 
 func (s *service) blockedApps(client string) []string {
 	s.mu.Lock()
 	apps := s.blocks[client]
 	s.mu.Unlock()
+	return blockedNames(apps)
+}
+
+func blockedNames(apps map[string]catalog.Entry) []string {
 	names := make([]string, 0, len(apps))
 	for name := range apps {
 		names = append(names, name)
@@ -127,38 +138,44 @@ func (s *service) restoreBlocks() error {
 	return nil
 }
 
-func (s *service) keepBlock(client, name, action, version string) error {
-	if !slices.Contains(s.cfg.Clients, client) || name == "" {
-		return errors.New("请选择已接入的设备和完整应用名")
-	}
+// Compare the reviewed snapshot and publish the whole device change under
+// the same writer lock as catalog updates. DNS readers never see a partial edit.
+func (s *service) editBlocks(change blockChange) ([]string, error) {
 	s.edits.Lock()
 	defer s.edits.Unlock()
 	s.mu.Lock()
 	current, idx := s.blocks, s.index
 	s.mu.Unlock()
-	apps := make(map[string]catalog.Entry, len(current[client])+1)
+	client := change.Client
+	if !slices.Contains(s.cfg.Clients, client) || client == "" || s.nativeClient(client) {
+		return nil, errors.New("请选择已接入的本地设备")
+	}
+	if change.Version != idx.version {
+		return nil, errBlockVersion
+	}
+	if change.Expected != nil && !slices.Equal(slices.Sorted(slices.Values(change.Expected)), blockedNames(current[client])) {
+		return nil, errBlocksChanged
+	}
+	apps := make(map[string]catalog.Entry, len(current[client])+len(change.Block))
 	maps.Copy(apps, current[client])
-	_, exists := apps[name]
-	switch action {
-	case "block":
-		if version != idx.version {
-			return errors.New("域名规则已更新，请重新审阅拦截范围")
-		}
+	for _, name := range change.Block {
 		app, ok := idx.names[name]
 		if !ok || len(idx.domains[name]) == 0 {
-			return errors.New("该应用没有可执行的域名规则")
+			return nil, errors.New("该应用没有可执行的域名规则")
 		}
-		if exists {
-			return errors.New("应用已拦截，请刷新页面")
+		if _, exists := apps[name]; exists {
+			return nil, errors.New("应用重复或已拦截，请刷新页面")
 		}
 		apps[name] = app
-	case "unblock":
-		if !exists {
-			return errors.New("应用未拦截，请刷新页面")
+	}
+	for _, name := range change.Unblock {
+		if _, exists := current[client][name]; !exists {
+			return nil, errors.New("应用未拦截，请刷新页面")
+		}
+		if _, exists := apps[name]; !exists {
+			return nil, errors.New("解除列表包含重复应用，请核对选择")
 		}
 		delete(apps, name)
-	default:
-		return errors.New("不支持的拦截动作")
 	}
 	next := make(blockSet, len(current)+1)
 	maps.Copy(next, current)
@@ -169,11 +186,12 @@ func (s *service) keepBlock(client, name, action, version string) error {
 	}
 	if !s.demo && !s.preview {
 		if err := writePrivate(blocksFile, next); err != nil {
-			return fmt.Errorf("persist application blocks: %w", err)
+			return nil, fmt.Errorf("%w: %w", errBlockStorage, err)
 		}
 	}
 	s.mu.Lock()
 	s.blocks = next
 	s.mu.Unlock()
-	return nil
+	s.signalRefresh()
+	return blockedNames(apps), nil
 }

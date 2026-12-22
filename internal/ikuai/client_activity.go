@@ -96,7 +96,7 @@ func (r *ActivityReader) SampleAt(ctx context.Context, ip, mac string, at int64)
 	if at <= 0 {
 		return ClientSnapshot{}, errors.New("invalid iKuai sampling second")
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	return r.sample(ctx, ip, mac, func(ctx context.Context) (onlineTable, error) {
 		return r.onlineAt(ctx, at)
@@ -160,21 +160,17 @@ func (r *ActivityReader) onlineAt(ctx context.Context, at int64) (onlineTable, e
 			return round.table, round.err
 		}
 		r.mu.Unlock()
-		if round.at != at {
-			return nil, errors.New("outdated iKuai sampling second")
-		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-round.ready:
 		}
-		if !time.Now().Before(round.expires) {
-			return nil, context.DeadlineExceeded
-		}
 		// A short-lived leader cannot cancel other devices' requests.
 		if errors.Is(round.err, context.Canceled) || errors.Is(round.err, context.DeadlineExceeded) {
 			continue
 		}
+		// The published table is immutable; round.at is at least the caller's
+		// requested second, so an older waiter may safely use this newer read.
 		return round.table, round.err
 	}
 }
@@ -249,28 +245,74 @@ func decodeOnline(rows []json.RawMessage) (onlineTable, error) {
 }
 
 func (r *ActivityReader) apps(ctx context.Context, ip, mac string) ([]ClientApp, error) {
-	address := fmt.Sprintf("%s%s?ip=%s&mac=%s&limit=%d", r.base, clientAppsPath, url.QueryEscape(ip), url.QueryEscape(mac), pageSize)
+	out := make([]ClientApp, 0)
+	seen := make(map[int64]bool)
+	expected := -1
+	for page := 1; page <= maxPages; page++ {
+		address := fmt.Sprintf("%s%s?ip=%s&mac=%s&limit=%d", r.base, clientAppsPath, url.QueryEscape(ip), url.QueryEscape(mac), pageSize)
+		if page > 1 {
+			address += fmt.Sprintf("&page=%d", page)
+		}
+		rows, total, err := r.appsPage(ctx, address)
+		if err != nil {
+			return nil, err
+		}
+		if page == 1 {
+			if total == nil && len(rows) == pageSize {
+				return nil, errors.New("HTTP 200: invalid or truncated client application table")
+			}
+			if total != nil {
+				expected = *total
+			}
+		} else if total != nil && *total != expected {
+			return nil, fmt.Errorf("HTTP 200: inconsistent client application total, expected %d, reported %d", expected, *total)
+		}
+		for _, app := range rows {
+			if seen[app.ID] {
+				return nil, fmt.Errorf("HTTP 200: duplicate application identity %d across pages", app.ID)
+			}
+			seen[app.ID] = true
+			out = append(out, app)
+		}
+		if expected >= 0 {
+			if len(out) > expected {
+				return nil, errors.New("HTTP 200: client application table exceeds its total")
+			}
+			if len(out) == expected {
+				return out, nil
+			}
+		} else if len(rows) < pageSize {
+			return out, nil
+		}
+		if len(rows) == 0 {
+			return nil, errors.New("HTTP 200: truncated client application table")
+		}
+	}
+	return nil, errors.New("iKuai client application table exceeds page limit")
+}
+
+func (r *ActivityReader) appsPage(ctx context.Context, address string) ([]ClientApp, *int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, errors.New("invalid client application request")
+		return nil, nil, errors.New("invalid client application request")
 	}
 	req.Header.Set("Authorization", "Bearer "+r.token)
 	req.Header.Set("Accept", "application/json")
 	for attempt := 1; ; attempt++ {
 		raw, retry, err := fetch(r.client, req)
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		if err == nil {
-			return decodeClientApps(raw)
+			return decodeClientAppsPage(raw)
 		}
 		if !retry || attempt >= 3 {
-			return nil, err
+			return nil, nil, err
 		}
 		slog.WarnContext(ctx, "retrying iKuai GET", "path", clientAppsPath, "attempt", attempt, "error", err)
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 		}
 	}
@@ -306,27 +348,37 @@ func cumulativeBytes(row appCounters) (int64, error) {
 }
 
 func decodeClientApps(raw json.RawMessage) ([]ClientApp, error) {
+	apps, total, err := decodeClientAppsPage(raw)
+	if err != nil {
+		return nil, err
+	}
+	if (total != nil && *total != len(apps)) || (total == nil && len(apps) == pageSize) {
+		return nil, errors.New("HTTP 200: invalid or truncated client application table")
+	}
+	return apps, nil
+}
+
+func decodeClientAppsPage(raw json.RawMessage) ([]ClientApp, *int, error) {
 	var table struct {
 		Data  []appCounters `json:"data"`
 		Total *int          `json:"total"`
 	}
-	if json.Unmarshal(raw, &table) != nil || table.Data == nil || len(table.Data) > pageSize ||
-		(table.Total != nil && *table.Total != len(table.Data)) || (table.Total == nil && len(table.Data) == pageSize) {
-		return nil, errors.New("HTTP 200: invalid or truncated client application table")
+	if json.Unmarshal(raw, &table) != nil || table.Data == nil || len(table.Data) > pageSize || table.Total != nil && *table.Total < 0 {
+		return nil, nil, errors.New("HTTP 200: invalid or truncated client application table")
 	}
 	out := make([]ClientApp, 0, len(table.Data))
 	seen := make(map[int64]bool, len(table.Data))
 	for i, row := range table.Data {
 		name := strings.TrimSpace(row.Name)
 		if row.ID == nil || *row.ID < 0 || name == "" || seen[*row.ID] {
-			return nil, fmt.Errorf("HTTP 200: missing, invalid or duplicate application identity at row %d", i+1)
+			return nil, nil, fmt.Errorf("HTTP 200: missing, invalid or duplicate application identity at row %d", i+1)
 		}
 		total, err := cumulativeBytes(row)
 		if err != nil {
-			return nil, fmt.Errorf("HTTP 200 row %d: %w", i+1, err)
+			return nil, nil, fmt.Errorf("HTTP 200 row %d: %w", i+1, err)
 		}
 		seen[*row.ID] = true
 		out = append(out, ClientApp{ID: *row.ID, Name: name, Level1: strings.TrimSpace(row.Level1), Level2: strings.TrimSpace(row.Level2), Total: total})
 	}
-	return out, nil
+	return out, table.Total, nil
 }

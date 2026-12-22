@@ -182,3 +182,106 @@ func readSample(t *testing.T, n *nativeTimer, item allowance, sample usage.Snaps
 	n.meter = f.meter
 	return f.item, f.live
 }
+
+func sessionDelta(device, matched int64) usage.Delta {
+	d := usage.Delta{Online: true, SameSession: true, DeviceValid: true, DeviceContinuous: true, Complete: true, DeviceBytes: device}
+	if matched > 0 {
+		d.AllBytes = matched
+		d.Matched = []usage.Change{{ID: 7, Name: "Video", Bytes: matched, PreviouslyMatched: true}}
+	}
+	return d
+}
+
+func TestNativeSessionPreHitIdleIsNotCharged(t *testing.T) {
+	for _, idle := range []int64{10, 60, 89} {
+		run := sessionRun{}
+		at := int64(1000)
+		for i := int64(0); i < idle; i++ {
+			run = run.start(sessionConfig{Mode: sessionCompare, MinBytes: 131072}, at)
+			var err error
+			run, _, err = run.observe(sessionDelta(0, 0), at, at-1, 1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at++
+		}
+		for i := 0; i < 2; i++ {
+			run = run.start(sessionConfig{Mode: sessionCompare, MinBytes: 131072}, at)
+			var err error
+			run, _, err = run.observe(sessionDelta(200000, 200000), at, at-1, 1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at++
+		}
+		if run.view.EstimatedSeconds != 2 {
+			t.Fatalf("idle %ds charged as active time: %+v", idle, run.view)
+		}
+	}
+}
+
+func TestNativeSessionQuietSegmentsSilence(t *testing.T) {
+	start := func(run sessionRun, at int64, d usage.Delta) sessionRun {
+		t.Helper()
+		run = run.start(sessionConfig{Mode: sessionCompare, MinBytes: 131072}, at)
+		next, _, err := run.observe(d, at, at-1, 1024)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	// Build an active first interval of 60 one-second observations where the
+	// app report arrives only at the end, then pause 70 seconds.
+	run := sessionRun{}
+	at := int64(1000)
+	for i := 0; i < 59; i++ {
+		run = start(run, at, sessionDelta(100000, 0))
+		at++
+	}
+	run = start(run, at, sessionDelta(100000, 200000))
+	at++
+	for i := 0; i < 70; i++ {
+		run = start(run, at, sessionDelta(0, 0))
+		at++
+	}
+	run = start(run, at, sessionDelta(100000, 200000))
+	if run.view.EstimatedSeconds != 121 {
+		t.Fatalf("70s pause was not split into one bridged minute: %+v", run.view)
+	}
+
+	// Two full silent minutes cannot bridge.
+	run = sessionRun{}
+	at = 2000
+	for i := 0; i < 59; i++ {
+		run = start(run, at, sessionDelta(100000, 0))
+		at++
+	}
+	run = start(run, at, sessionDelta(100000, 200000))
+	at++
+	for i := 0; i < 120; i++ {
+		run = start(run, at, sessionDelta(0, 0))
+		at++
+	}
+	run = start(run, at, sessionDelta(100000, 200000))
+	if run.view.EstimatedSeconds != 0 {
+		t.Fatalf("two silent minutes bridged: %+v", run.view)
+	}
+
+	// Some unrelated background traffic before a silent minute must not hide
+	// that minute or charge the background second as active time.
+	run = sessionRun{}
+	at = 3000
+	run = start(run, at, sessionDelta(10000, 0))
+	at++
+	for i := 0; i < 60; i++ {
+		run = start(run, at, sessionDelta(0, 0))
+		at++
+	}
+	for i := 0; i < 2; i++ {
+		run = start(run, at, sessionDelta(200000, 200000))
+		at++
+	}
+	if run.view.EstimatedSeconds != 2 {
+		t.Fatalf("background traffic prevented quiet segmentation: %+v", run.view)
+	}
+}

@@ -127,6 +127,7 @@
   <article class="panel quota-card">
     <div class="line"><h2></h2><span class="tag" data-field="status"></span></div>
     <p data-field="apps"></p>
+    <p data-field="scope-note"></p>
     <div class="quota-bars">
       <section>
         <div class="line"><p>今日活跃用时</p><span data-field="daily"></span></div>
@@ -153,6 +154,7 @@
 <dialog id="quota-editor" aria-labelledby="quota-heading">
   <h2 id="quota-heading">新增配额</h2>
   <form id="quota-form">
+    <p id="quota-native" hidden></p>
     <fieldset>
       <legend>设备 IPv4</legend>
       <p>仅合并同一终端的多个地址。不同终端请分别设置。</p>
@@ -160,7 +162,13 @@
     </fieldset>
     <fieldset>
       <legend id="quota-app-label">受限应用</legend>
-      <input type="search" id="quota-search" aria-label="搜索应用名称" placeholder="搜索应用名称" autocomplete="off">
+      <input type="search" id="quota-search" aria-label="按应用名称搜索，多个关键词用空格或逗号分隔" placeholder="搜索应用，空格或逗号分隔多个词" autocomplete="off" aria-controls="quota-apps">
+      <div class="quota-tools">
+        <label class="toggle"><input type="checkbox" id="quota-only">只看已选</label>
+        <button id="quota-undo" type="button" disabled>撤销上一步</button>
+        <button id="quota-all" type="button">全选匹配项</button>
+        <button id="quota-none" type="button">取消勾选匹配项</button>
+      </div>
       <p id="quota-selected" aria-live="polite"></p>
       <div id="quota-apps" class="quota-picker"></div>
       <p id="quota-empty" hidden>没有匹配的应用。</p>

@@ -97,6 +97,27 @@ func TestNativePlaybackContinuity(t *testing.T) {
 	}
 }
 
+func TestNativeSampleChargesSkippedInterval(t *testing.T) {
+	p := nativeTestAllowance()
+	p.Policy.VideoApp, p.Policy.VideoGapSeconds = "", 0
+	p.Policy.DailySeconds, p.Policy.SessionSeconds = 3600, 0
+	p.Policy.ThresholdBPS = 1024
+	scope := usage.NewScope([]string{"Video"})
+	snapshot := func(device, video int64) ikuai.ClientSnapshot {
+		return ikuai.ClientSnapshot{Online: true, OnlineSince: 900, DeviceValid: true, DeviceBytes: device,
+			Apps: []ikuai.ClientApp{{ID: 7, Name: "Video", Total: video}}}
+	}
+	base, live := nativeSample(p, scope.Measure(ikuai.ClientSnapshot{}, snapshot(0, 0), ""), 1000, activity{})
+	skipped, live := nativeSample(base, scope.Measure(snapshot(0, 0), snapshot(200000, 200000), ""), 1002, live)
+	if skipped.State.Used != 2 || skipped.State.Gaps != 0 || skipped.State.LastSample != 1002 {
+		t.Fatalf("two-second cumulative delta was not charged: %+v", skipped.State)
+	}
+	long, _ := nativeSample(skipped, scope.Measure(snapshot(200000, 200000), snapshot(800000, 800000), ""), 1006, live)
+	if long.State.Used != 2 || long.State.Gaps != 1 {
+		t.Fatalf("overlong interval was not treated as a gap: %+v", long.State)
+	}
+}
+
 func TestNativePlaybackDoesNotCrossDailyReset(t *testing.T) {
 	p := nativeTestAllowance()
 	var live activity

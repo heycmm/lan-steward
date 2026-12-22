@@ -133,6 +133,7 @@ func withLocalCatalog(data snapshot) (snapshot, error) {
 
 func mergeLocal(data snapshot, local privateCatalog) snapshot {
 	data.Templates = local.Templates
+	data.nativeEntries = local.Entries
 	byName := make(map[string]int, len(data.Entries))
 	for i, e := range data.Entries {
 		byName[e.Name] = i

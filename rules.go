@@ -74,12 +74,13 @@ func parseConfig(input io.Reader) (settings, error) {
 }
 
 type snapshot struct {
-	localHosts map[string]string
-	Templates  *templateSnapshot
-	Document   feed.Document
-	Source     string
-	Updated    time.Time
-	Entries    []catalog.Entry
+	nativeEntries []catalog.Entry
+	localHosts    map[string]string
+	Templates     *templateSnapshot
+	Document      feed.Document
+	Source        string
+	Updated       time.Time
+	Entries       []catalog.Entry
 }
 
 // A local pattern can only match one DNS label below a fixed site.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -175,7 +176,15 @@ func start(ctx context.Context, c settings, mode string) error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8192}
+	listeners := []net.Listener{ln}
+	if len(s.native) > 0 && panel.transport == "unix" && !standalone() && !observeOnly() {
+		secure, err := listenConsoleSocket(scopeSocket)
+		if err != nil {
+			return errors.Join(fmt.Errorf("listen for rule edits: %w", err), ln.Close())
+		}
+		listeners = append(listeners, secure)
+	}
+	server := &http.Server{Handler: restrictScopeSocket(s.handler()), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8192}
 	group, life := errgroup.WithContext(ctx)
 	for _, timer := range s.native {
 		group.Go(func() error { return s.runNative(life, timer) })
@@ -195,13 +204,15 @@ func start(ctx context.Context, c settings, mode string) error {
 			return resolver.Serve(life, addr+":1053", c.DNS+":53", c.Clients, c.Peers(), s.decide, s.observe)
 		})
 	}
-	group.Go(func() error {
-		slog.Info("LAN Steward", "mode", mode, "console", "http://"+panel.host(), "mapped_apps", len(idx.domains))
-		if err := server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
-	})
+	slog.Info("LAN Steward", "mode", mode, "console", "http://"+panel.host(), "mapped_apps", len(idx.domains))
+	for _, listener := range listeners {
+		group.Go(func() error {
+			if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		})
+	}
 	group.Go(func() error {
 		<-life.Done()
 		stop, cancel := context.WithTimeout(context.Background(), 4*time.Second)

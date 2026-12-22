@@ -3,8 +3,12 @@ package ikuai
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,4 +65,51 @@ func verifyGroups(ctx context.Context, cfg Config, groups []Group, roots *x509.C
 		return errors.New("bound iKuai protocol group missing; review the binding")
 	}
 	return nil
+}
+
+// ProtocolGroup includes the router ID needed to write an L7 selector.
+// The name alone is insufficient if a group was deleted and recreated.
+type ProtocolGroup struct {
+	ID      int      `json:"id"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+}
+
+func ReadProtocolGroups(ctx context.Context, cfg Config) ([]ProtocolGroup, error) {
+	client, base, err := gatewayClient(cfg, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return protocolGroups(ctx, client, base, cfg.Token)
+}
+
+func protocolGroups(ctx context.Context, client *http.Client, base, token string) ([]ProtocolGroup, error) {
+	rows, err := templateRows(ctx, client, base, token, groupsPath, "proto_total", "proto_data")
+	if err != nil {
+		return nil, err
+	}
+	groups, err := decodeGroups(rows)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]ProtocolGroup, 0, len(rows))
+	seen := make(map[int]bool, len(rows))
+	for i, raw := range rows {
+		var meta struct {
+			ID json.Number `json:"id"`
+		}
+		if json.Unmarshal(raw, &meta) != nil {
+			return nil, fmt.Errorf("iKuai groups HTTP 200: invalid ID on row %d", i+1)
+		}
+		id, err := strconv.Atoi(meta.ID.String())
+		if err != nil || id <= 0 || seen[id] {
+			return nil, fmt.Errorf("iKuai groups HTTP 200: invalid or repeated ID on row %d", i+1)
+		}
+		seen[id] = true
+		result = append(result, ProtocolGroup{ID: id, Name: groups[i].Name, Members: groups[i].Members})
+	}
+	return result, nil
 }

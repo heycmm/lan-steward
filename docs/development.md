@@ -52,11 +52,11 @@ sh tests/gateway.sh lan-steward:local
 | 脚本 | 主要验证内容 |
 | --- | --- |
 | `standalone-config.sh` | 只渲染 Compose，检查环境与挂载隔离、观察开关、VPN 单地址和管理页端口，不需要镜像 |
-| `standalone.sh` | 分开运行 compare 和 enforce。用 5 秒采样窗口验证同 IP 不同连接、内置与本地应用、实际扣时、限制和恢复 |
+| `standalone.sh` | 分开运行 compare 和 enforce。用 5 秒采样窗口验证同 IP 不同连接、内置与本地应用、实际扣时、限制和恢复，以及视频缓存静默/断连重连 |
 | `vpn.sh` | 模拟解封装后的单个 VPN 地址，核对回包路径、源地址归属及只观察限制 |
 | `lan-access.sh` | 同网段主动接入、名单隔离和回环防护 |
-| `inspection.sh` | TLS 握手识别、同地址不同应用与自动恢复 |
-| `gateway.sh` | 真实数据包、短 TTL、重启后的固定截止时间、休息与恢复 |
+| `inspection.sh` | TLS 握手识别、同地址不同应用、视频缓存假离线/假断连与自动恢复 |
+| `gateway.sh` | 真实数据包、短 TTL、手动拦截 IP 范围、重启后的固定截止时间、休息、缓存静默补计与恢复 |
 
 流量实验使用无外部网卡的临时容器和合成数据。只运行表中的入口，切勿在宿主机直接执行 `*-lab.sh`。常规网关在实验中无法连接外部订阅源，会使用内置签名快照。支持 eBPF 和相应权限的宿主机还可运行 `STEWARD_METER=ebpf sh tests/gateway.sh lan-steward:local`，跨网段 VPN 用例仅支持 packet。
 

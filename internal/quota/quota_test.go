@@ -155,6 +155,105 @@ func TestClockSwitchCarriesOnlyMeasuredTime(t *testing.T) {
 	}
 }
 
+func TestDuplicateInvalidSampleDoesNotGap(t *testing.T) {
+	p := testPolicy()
+	p.Clock = ClockTraffic
+	p.DailySeconds, p.SessionSeconds, p.RestSeconds = 30, 0, 0
+	if err := Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	s := Sample(p, State{}, 1000, 500, true)
+	s = Sample(p, s, 1001, 500, true)
+	if s.Used != 1 || s.Gaps != 0 {
+		t.Fatalf("baseline or first sample failed: %+v", s)
+	}
+	s = Sample(p, s, 1001, 500, false)
+	if s.Used != 1 || s.Gaps != 0 || s.Gap || s.LastSample != 1001 {
+		t.Fatalf("same-second invalid sample reset the baseline: %+v", s)
+	}
+	s = Sample(p, s, 1002, 500, true)
+	if s.Used != 2 || s.Gaps != 0 || s.Gap {
+		t.Fatalf("valid second after duplicate was lost: %+v", s)
+	}
+}
+
+func TestSampleIntervalChargesWholeLateWindow(t *testing.T) {
+	p := testPolicy()
+	p.Clock = ClockTraffic
+	p.DailySeconds, p.SessionSeconds, p.RestSeconds, p.ThresholdBPS = 30, 0, 0, 100
+	if err := Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	s := Sample(p, State{}, 1000, 0, true)
+	s = SampleInterval(p, s, 1002, 2, 400, true)
+	if s.Used != 2 || s.Gaps != 0 || s.LastSample != 1002 {
+		t.Fatalf("two-second delta was not charged as two seconds: %+v", s)
+	}
+	s = SampleInterval(p, s, 1004, 2, 100, true)
+	if s.Used != 2 || s.LastSample != 1004 {
+		t.Fatalf("below-threshold rate was charged: %+v", s)
+	}
+	s = SampleInterval(p, s, 1007, 2, 400, true)
+	if s.Used != 2 || s.Gaps != 1 {
+		t.Fatalf("mismatched interval was charged instead of marked as a gap: %+v", s)
+	}
+}
+
+func TestStalePreviousDaySampleIsNotChargedToNewDay(t *testing.T) {
+	p := testPolicy()
+	p.Clock = ClockTraffic
+	p.DailySeconds, p.SessionSeconds, p.RestSeconds = 10, 0, 0
+	midnight := time.Date(2026, 5, 4, 16, 0, 0, 0, time.UTC).Unix()
+	s := Sample(p, State{}, midnight-2, 0, true)
+	s = Sample(p, s, midnight-1, 500, true)
+	if s.Used != 1 || s.Day != date(midnight-1) {
+		t.Fatalf("previous day setup failed: %+v", s)
+	}
+	s = Tick(p, s, midnight)
+	if s.Used != 0 || s.Day != date(midnight) {
+		t.Fatalf("midnight tick did not roll the day: %+v", s)
+	}
+	stale := Sample(p, s, midnight-1, 500, true)
+	if stale.Used != 0 || stale.Day != date(midnight) || stale.LastSample != 0 {
+		t.Fatalf("queued previous-day sample charged the new day: %+v", stale)
+	}
+	current := Sample(p, stale, midnight, 500, true)
+	if current.Used != 0 {
+		t.Fatalf("new day's first sample must be a baseline: %+v", current)
+	}
+	current = Sample(p, current, midnight+1, 500, true)
+	if current.Used != 1 {
+		t.Fatalf("new day did not resume accounting: %+v", current)
+	}
+}
+
+func TestForwardClockCorrectionRealignsDay(t *testing.T) {
+	p := testPolicy()
+	p.Clock = ClockTraffic
+	p.DailySeconds, p.SessionSeconds, p.RestSeconds = 10, 0, 0
+	first := time.Date(2026, 5, 1, 12, 0, 0, 0, beijing).Unix()
+	s := Sample(p, State{}, first, 500, true)
+	s = Sample(p, s, first+1, 500, true)
+	if s.Used != 1 || s.Day != date(first) {
+		t.Fatalf("setup: %+v", s)
+	}
+	ahead := first + 24*60*60
+	s = Tick(p, s, ahead)
+	if s.Day != date(ahead) || s.Used != 0 {
+		t.Fatalf("forward jump did not roll: %+v", s)
+	}
+	back := first + 10
+	s = Tick(p, s, back)
+	if s.Day != date(back) || s.Used != 0 {
+		t.Fatalf("backward correction left a future day: %+v", s)
+	}
+	realMidnight := first + 12*60*60
+	s = Tick(p, s, realMidnight)
+	if s.Day != date(realMidnight) || s.Used != 0 {
+		t.Fatalf("real midnight did not reset: %+v", s)
+	}
+}
+
 func TestVideoLimitsAndReset(t *testing.T) {
 	p := testPolicy()
 	p.Clock, p.VideoApp, p.VideoGapSeconds = ClockTraffic, p.Apps[0], 120

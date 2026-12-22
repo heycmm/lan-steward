@@ -75,8 +75,13 @@ func appendActivity(prev activity, at int64, mark byte) string {
 }
 
 func recordActivity(prev activity, before quota.State, item allowance, at, total int64, apps []contribution) activity {
-	if at <= prev.end {
+	if at == prev.end {
 		return prev
+	}
+	if at < prev.end {
+		// A backward clock step must not freeze the activity timeline until
+		// the wall clock catches up to the old timestamp.
+		prev = activity{}
 	}
 	out := activity{end: at, Apps: []contribution{}, LastAt: prev.LastAt, LastApps: prev.LastApps}
 	if out.LastApps == nil {

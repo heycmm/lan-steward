@@ -212,6 +212,38 @@ func TestActivityRejectsInvalidTraffic(t *testing.T) {
 	}
 }
 
+func TestActivityAppsPagination(t *testing.T) {
+	var first strings.Builder
+	for i := 0; i < pageSize; i++ {
+		if i > 0 {
+			first.WriteByte(',')
+		}
+		fmt.Fprintf(&first, `{"appid":%d,"appname":"App%d","total":%d}`, i+1, i+1, i)
+	}
+	reader := activityServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == onlinePath {
+			fmt.Fprintf(w, `{"code":0,"results":{"total":1,"data":[%s]}}`, activeDevice)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("ip") != activityIP || q.Get("mac") != activityMAC || q.Get("limit") != "500" {
+			t.Error("incorrect application scope")
+		}
+		switch q.Get("page") {
+		case "", "1":
+			fmt.Fprintf(w, `{"code":0,"results":{"total":501,"data":[%s]}}`, first.String())
+		case "2":
+			fmt.Fprint(w, `{"code":0,"results":{"total":501,"data":[{"appid":501,"appname":"Last","total":500}]}}`)
+		default:
+			t.Error("unexpected page")
+		}
+	})
+	got, err := reader.Sample(t.Context(), activityIP, activityMAC)
+	if err != nil || !got.Online || len(got.Apps) != 501 || got.Apps[500].ID != 501 || got.Apps[500].Total != 500 {
+		t.Fatalf("multi-page application table: %v, apps=%d", err, len(got.Apps))
+	}
+}
+
 func TestActivitySamplingRound(t *testing.T) {
 	const peerIP, peerMAC = "192.0.2.43", "02:00:00:00:00:bb"
 	const peer = `{"ip_addr":"192.0.2.43","mac":"0200000000bb","timestamp":1700000001,"total_up":17,"total_down":25}`

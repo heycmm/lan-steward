@@ -1,12 +1,31 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"lansteward/internal/ikuai"
 	"lansteward/internal/quota"
 	"lansteward/internal/usage"
 )
+
+func TestNativeReportDiscardMarksGap(t *testing.T) {
+	item := nativeTestAllowance()
+	item.Policy.VideoApp, item.Policy.VideoGapSeconds = "", 0
+	item.State = quota.State{Day: quota.Tick(item.Policy, quota.State{}, 1000).Day, LastSample: 1000}
+	view := batchStatus{ReportWindowSeconds: 90}
+	delta := usage.Delta{Online: true, SameSession: true, DeviceValid: true, DeviceContinuous: true, Complete: false, DeviceBytes: 100000}
+	next, live, w, view := reportSample(item, delta, 1001, activity{end: 1000}, reportWindow{Seconds: 10}, view)
+	if next.State.Gaps != 1 || !next.State.Gap || next.State.LastSample != 1001 || w != (reportWindow{}) {
+		t.Fatalf("incomplete report was not marked as a gap: %+v window=%+v", next.State, w)
+	}
+	if len(live.History) != historySeconds || !strings.HasSuffix(live.History, "-") {
+		t.Fatalf("discarded interval was recorded as valid activity: %q", live.History)
+	}
+	if view.CandidateSeconds != 0 {
+		t.Fatalf("discarded intervals remained candidates: %+v", view)
+	}
+}
 
 // Exercise delayed application reports against one-second device counters.
 // The first interval has the same aggregate byte counts as a live observation.

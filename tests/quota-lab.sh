@@ -186,6 +186,10 @@ send_payload() {
     printf 'quota synthetic application payload for client %s\n' "$1" |
         socat -u STDIN "UDP4-DATAGRAM:198.51.100.85:5041,bind=192.0.2.$1:5049,so-bindtodevice=endplane"
 }
+send_cache_burst() {
+    dd if=/dev/zero bs=1200 count=150 2>/dev/null |
+        socat -u -b 1200 STDIN "UDP4-DATAGRAM:198.51.100.85:5041,bind=192.0.2.$1:5049,so-bindtodevice=endplane"
+}
 pass_rule='rt (ip )?nexthop 192[.]0[.]2[.]3 .*counter packets.*accept'
 block_rule='@denied_flows .*counter packets.*drop'
 
@@ -287,7 +291,7 @@ printf 'same client unrelated destination\n' |
 sleep 0.2
 [ "$(packets "$pass_rule")" -gt "$accepted" ] || fail 'same-client unrelated payload restricted'
 echo "Other device and unrelated destination on selected client are unaffected."
-# The original 8s TTL and the first traffic sample's 30s retention are now both challenged.
+# The original 8s DNS answer TTL and the traffic lease retention are both challenged.
 while [ "$(date +%s)" -lt "$((end-3))" ]; do
     contains_pair 192.0.2.20 || fail 'restriction released early'
     sleep 0.5
@@ -311,5 +315,78 @@ send_payload 20
 sleep 0.2
 [ "$(packets "$pass_rule")" -gt "$accepted" ] || fail 'forwarding did not recover after rest'
 echo 'DNS and data forwarding restored'
+
+# Manual blocks must also reach DNS-derived IP scope in the default
+# no-classifier gateway, not only return REFUSED for new queries.
+call GET '/api/state?client=192.0.2.21' ''
+block_version=$(head -c 4096 /tmp/http | grep -o '"version":"[^"]*"' | head -n 1 | cut -d '"' -f4)
+test -n "$block_version"
+call POST /api/blocks/batch "{\"client\":\"192.0.2.21\",\"version\":\"$block_version\",\"expected\":[],\"block\":[\"$netflix\"],\"unblock\":[]}"
+for attempt in $(seq 1 20); do
+    if contains_pair 192.0.2.21; then break; fi
+    sleep .2
+done
+contains_pair 192.0.2.21 || fail 'manual block did not reach denied_flows'
+block_before=$(packets "$block_rule" 2>/dev/null || echo 0)
+pass_before=$(packets "$pass_rule")
+send_payload 21
+sleep .2
+block_after=$(packets "$block_rule" 2>/dev/null || echo 0)
+pass_after=$(packets "$pass_rule")
+[ "$block_after" -gt "$block_before" ] || fail 'manual block payload did not hit drop rule'
+[ "$pass_after" -eq "$pass_before" ] || fail 'manual block payload leaked upstream'
+query udp 21 5
+query tcp 21 5
+call POST /api/blocks/batch "{\"client\":\"192.0.2.21\",\"version\":\"$block_version\",\"expected\":[\"$netflix\"],\"block\":[],\"unblock\":[\"$netflix\"]}"
+for attempt in $(seq 1 20); do
+    if ! contains_pair 192.0.2.21; then break; fi
+    sleep .2
+done
+if contains_pair 192.0.2.21; then fail 'manual unblock left IP pair enforced'; fi
+query udp 21 0
+query tcp 21 0
+pass_before=$(packets "$pass_rule")
+send_payload 21
+sleep .2
+[ "$(packets "$pass_rule")" -gt "$pass_before" ] || fail 'forwarding did not recover after manual unblock'
+echo 'PASS manual block and category-independent IP scope in default gateway'
+
+# Cached video: one burst, a long silent pause (fake offline) longer than the
+# original DNS TTL/30s retention, then another burst. The gap must be
+# retroactively estimated and charged.
+call POST /api/quotas/delete "{\"id\":\"$prior_id\"}"
+query udp 21 0
+call POST /api/quotas/save "{\"id\":\"\",\"clients\":[\"192.0.2.21\"],\"apps\":[\"$netflix\"],\"daily_seconds\":300,\"session_seconds\":0,\"rest_seconds\":0,\"threshold_bps\":1024,\"enabled\":true,\"clock\":\"traffic\",\"video_app\":\"$netflix\",\"video_gap_seconds\":60}"
+# Let one empty meter sample establish the policy baseline before the burst.
+sleep 1.2
+send_cache_burst 21
+for attempt in $(seq 1 20); do
+    sleep .2
+    call GET /api/quotas ''
+    if [ "$(value used)" -gt 0 ]; then break; fi
+done
+sleep 1
+call GET /api/quotas ''
+base_used=$(value used)
+base_est=$(value estimated_today)
+[ "$base_used" -gt 0 ] || fail 'first cache burst was not metered'
+echo "Video cache first burst metered: used=$base_used; pausing 32s with no packets"
+sleep 32
+call GET /api/quotas ''
+pending=$(value pending_seconds)
+echo "Cached pause pending seconds: $pending"
+[ "$pending" -ge 20 ] || fail 'pending cached seconds did not accumulate'
+send_cache_burst 21
+for attempt in $(seq 1 15); do
+    sleep 1
+    call GET /api/quotas ''
+    used_after=$(value used)
+    est_after=$(value estimated_today)
+    if [ "$est_after" -gt "$base_est" ] && [ "$used_after" -ge "$((base_used+20))" ]; then break; fi
+done
+[ "$est_after" -gt "$base_est" ] || fail 'cached pause was not estimated on resume'
+[ "$used_after" -ge "$((base_used+20))" ] || fail 'cached pause time was not credited'
+echo "PASS video cache fake offline: used $base_used -> $used_after, estimated $est_after"
+
 stop_gateway
 echo 'PASS supervisor restart, fixed deadline, persisted gap, no backfill, short-TTL flow block throughout rest, scoped access and recovery'

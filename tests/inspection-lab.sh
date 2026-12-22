@@ -228,3 +228,90 @@ exec 4>/tmp/input-41225
 tls >&4
 response 41225 v11-reading
 echo 'PASS manual end of current break, unchanged daily usage and restored forwarding'
+
+# Provider cache: a burst covers playback while the connection is silent
+# ("fake offline"), and then a reconnect continues from cache ("fake
+# disconnect"). Both intervals must be estimated on the next video signal.
+call POST /api/quotas/delete "{\"id\":\"$policy\"}"
+call POST /api/quotas/save "{\"id\":\"\",\"clients\":[\"192.0.2.20\"],\"apps\":[\"$test_app\"],\"daily_seconds\":300,\"session_seconds\":0,\"rest_seconds\":0,\"threshold_bps\":1,\"enabled\":true,\"clock\":\"traffic\",\"video_app\":\"$test_app\",\"video_gap_seconds\":20}"
+cache_policy=$(value id)
+# Establish the empty baseline sample before sending the first cache burst.
+sleep 1.2
+fixture 41320 20
+exec 3>/tmp/input-41320
+tls >&3
+response 41320 v11-reading
+dd if=/dev/zero bs=65536 count=2 2>/dev/null >&3
+for attempt in $(seq 1 30); do
+    sleep .2
+    call GET /api/quotas ''
+    if [ "$(value used)" -gt 0 ]; then break; fi
+done
+sleep 1
+call GET /api/quotas ''
+base_used=$(value used)
+base_est=$(value estimated_today)
+[ "$base_used" -gt 0 ] || { echo 'first cache burst did not charge' >&2; exit 1; }
+echo "Cache burst 1 metered: used=$base_used; pausing 6s with connection open"
+sleep 6
+call GET /api/quotas ''
+[ "$(value pending_seconds)" -ge 3 ] || { echo 'pending_seconds did not accumulate during cache pause' >&2; exit 1; }
+dd if=/dev/zero bs=65536 count=2 2>/dev/null >&3
+for attempt in $(seq 1 15); do
+    sleep .5
+    call GET /api/quotas ''
+    used_after=$(value used)
+    est_after=$(value estimated_today)
+    if [ "$est_after" -gt "$base_est" ] && [ "$used_after" -ge "$((base_used+3))" ]; then break; fi
+done
+[ "$est_after" -gt "$base_est" ] || { echo 'fake-offline cached gap was not estimated' >&2; exit 1; }
+[ "$used_after" -ge "$((base_used+3))" ] || { echo 'fake-offline cached time was not credited' >&2; exit 1; }
+echo "PASS video cache fake offline: used $base_used -> $used_after, estimated $est_after"
+
+exec 3>&-
+sleep .4
+call GET /api/quotas ''
+disc_used=$(value used)
+disc_est=$(value estimated_today)
+sleep 5
+fixture 41321 20
+exec 3>/tmp/input-41321
+tls >&3
+response 41321 v11-reading
+dd if=/dev/zero bs=65536 count=2 2>/dev/null >&3
+for attempt in $(seq 1 15); do
+    sleep .5
+    call GET /api/quotas ''
+    used_resume=$(value used)
+    est_resume=$(value estimated_today)
+    if [ "$used_resume" -ge "$((disc_used+3))" ] && [ "$est_resume" -gt "$disc_est" ]; then break; fi
+done
+[ "$est_resume" -gt "$disc_est" ] || { echo 'fake-disconnect cached gap was not estimated' >&2; exit 1; }
+[ "$used_resume" -ge "$((disc_used+3))" ] || { echo 'fake-disconnect cached time was not credited' >&2; exit 1; }
+echo "PASS video cache fake disconnect: used $disc_used -> $used_resume, estimated $est_resume"
+
+if [ "$session_mode" != off ]; then
+    # Local session mode: a cached pause spanning several empty windows and a
+    # reconnect must still confirm the preceding active window with one
+    # bridged silence interval.
+    call POST /api/quotas/delete "{\"id\":\"$cache_policy\"}"
+    call POST /api/quotas/save "{\"id\":\"\",\"clients\":[\"192.0.2.20\"],\"apps\":[\"$test_app\"],\"daily_seconds\":300,\"session_seconds\":120,\"rest_seconds\":10,\"threshold_bps\":32768,\"enabled\":true,\"clock\":\"traffic\"}"
+    sleep 1.2
+    dd if=/dev/zero bs=65536 count=2 2>/dev/null >&3
+    sleep 1
+    exec 3>&-
+    sleep 12
+    fixture 41322 20
+    exec 3>/tmp/input-41322
+    tls >&3
+    response 41322 v11-reading
+    dd if=/dev/zero bs=65536 count=2 2>/dev/null >&3
+    for attempt in $(seq 1 40); do
+        sleep .5
+        call GET /api/quotas ''
+        session_est=$(value estimated_seconds)
+        if [ "$session_est" -ge 10 ]; then break; fi
+    done
+    [ "$session_est" -ge 10 ] || { echo 'local session did not bridge cache pause after reconnect' >&2; exit 1; }
+    echo "PASS local session cache pause and reconnect: estimated ${session_est}s"
+fi

@@ -12,6 +12,17 @@ import (
 )
 
 type appKey struct{ client, name string }
+
+// manualHoldSeconds keeps a DNS-derived pair enforced while a manual block or
+// paused category remains active. It is renewed on every reconcile and cleared
+// as soon as the block or pause ends.
+const manualHoldSeconds int64 = 3600
+
+// trafficFlowRetention keeps a recently active DNS-derived lease attributable
+// across cached-playback pauses and short disconnects. It covers the maximum
+// configured video gap (180s) plus confirmation and window slack.
+const trafficFlowRetention int64 = 300
+
 type lease struct {
 	Hold int64 `json:"hold,omitempty"`
 	meter.Pair
@@ -34,6 +45,12 @@ func (s *service) observe(client, domain string, ip netip.Addr, ttl uint32) {
 	previous := q.flows[pair]
 	expires := now + int64(min(ttl, 3600))
 	if max(previous.Until, previous.Hold) > now && previous.App != app {
+		// Only two distinct mapped applications make an address ambiguous.
+		// An unmapped hostname sharing a CDN address must not erase a known
+		// application's lease or an active restriction hold.
+		if previous.App == "" || app == "" {
+			return
+		}
 		app = ""
 		expires = max(previous.Until, expires)
 		previous.Hold = 0
@@ -77,8 +94,8 @@ func (s *service) attribute(batch meter.Sample, now int64) observed {
 		o.macs[row.Client] = value
 		if d := q.inspect; d != nil {
 			f := row.Flow()
-			if conn, ok := d.tracked[f]; ok && conn.until > now && conn.mac == value {
-				conn.until = now + 180
+			if conn, ok := d.tracked[f]; ok && conn.mac == value {
+				conn.until = now + connectionTTL
 				d.tracked[f] = conn
 				k := appKey{row.Client, conn.app}
 				if conn.app != "" && !s.deniedLocked(row.Client, s.index.names[conn.app], time.Unix(now, 0)) {
@@ -101,8 +118,9 @@ func (s *service) attribute(batch meter.Sample, now int64) observed {
 			c := o.payload[k]
 			c.dns += row.Bytes
 			o.payload[k] = c
-			// Keep a live, uniquely identified stream across short DNS TTLs.
-			dest.Until = max(dest.Until, now+30)
+			// Keep a live, uniquely identified stream attributable across
+			// short DNS TTLs, cached-playback pauses and reconnects.
+			dest.Until = max(dest.Until, now+trafficFlowRetention)
 			q.flows[row.Pair] = dest
 		}
 	}
@@ -110,12 +128,16 @@ func (s *service) attribute(batch meter.Sample, now int64) observed {
 }
 
 func samplePolicy(item allowance, o observed, now int64, prev activity) (allowance, activity) {
+	return samplePolicyWindow(item, o, now, 1, prev)
+}
+
+func samplePolicyWindow(item allowance, o observed, now, seconds int64, prev activity) (allowance, activity) {
 	p := item.Policy
 	if !p.Enabled {
 		return item, activity{}
 	}
 	bytes, apps := summarize(p, o)
-	return billActivity(identifyOwner(item, o, bytes), o, now, prev, bytes, apps)
+	return billActivityWindow(identifyOwner(item, o, bytes), o, now, seconds, prev, bytes, apps)
 }
 
 func identifyOwner(item allowance, o observed, bytes int64) allowance {
@@ -144,8 +166,17 @@ func identifyOwner(item allowance, o observed, bytes int64) allowance {
 }
 
 func billActivity(item allowance, o observed, now int64, prev activity, bytes int64, apps []contribution) (allowance, activity) {
+	return billActivityWindow(item, o, now, 1, prev, bytes, apps)
+}
+
+func billActivityWindow(item allowance, o observed, now, seconds int64, prev activity, bytes int64, apps []contribution) (allowance, activity) {
 	p, before := item.Policy, item.State
-	item.State = quota.Sample(p, item.State, now, bytes, o.valid && !item.Conflict)
+	valid := o.valid && !item.Conflict
+	if seconds == quota.SampleSeconds {
+		item.State = quota.Sample(p, item.State, now, bytes, valid)
+	} else {
+		item.State = quota.SampleInterval(p, item.State, now, seconds, bytes, valid)
+	}
 	live := recordActivity(prev, before, item, now, bytes, apps)
 	if p.VideoApp != "" {
 		return settlePlayback(item, before, prev, live, now, o)
@@ -210,6 +241,7 @@ func (s *service) destinations(items []allowance, now int64) ([]meter.Pair, []le
 		}
 	}
 	s.mu.Lock()
+	at := time.Unix(now, 0)
 	if d := s.usage.inspect; d != nil {
 		for f, conn := range d.tracked {
 			if hint, ok := s.usage.flows[f.Pair]; ok && conn.until > now && hint.App != "" && hint.App != conn.app {
@@ -222,8 +254,20 @@ func (s *service) destinations(items []allowance, now int64) ([]meter.Pair, []le
 	}
 	for k, v := range s.usage.flows {
 		key := appKey{k.Client, v.App}
+		manual := false
+		blocked := denied[key]
+		if v.App != "" {
+			if app, ok := s.index.names[v.App]; ok {
+				manual = s.manualDeniedLocked(k.Client, app, at)
+				blocked = blocked || manual
+			}
+		}
 		if until := holds[key]; until > now && max(v.Until, v.Hold) >= now {
 			v.Hold = until
+		} else if manual {
+			// Keep a DNS-derived pair enforced while a manual block or
+			// category pause is active, and release it after the block ends.
+			v.Hold = max(v.Hold, now+manualHoldSeconds)
 		} else {
 			v.Hold = 0
 		}
@@ -235,7 +279,7 @@ func (s *service) destinations(items []allowance, now int64) ([]meter.Pair, []le
 		if watched[key] {
 			hints = append(hints, v)
 		}
-		if denied[key] {
+		if blocked {
 			pairs = append(pairs, k)
 		}
 	}

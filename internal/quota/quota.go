@@ -128,6 +128,11 @@ func Tick(p Policy, s State, now int64) State {
 		}
 		s.Day, s.Used, s.LastCharged = today, 0, 0
 		s.EstimatedToday = 0
+	} else if today < s.Day {
+		// A forward clock correction followed by a backward correction must
+		// not leave Day in the future and skip the next real midnight reset.
+		// Re-align the label without granting a fresh allowance.
+		s.Day = today
 	}
 	if s.RestUntil > 0 && now >= s.RestUntil {
 		s.RestUntil, s.SessionUsed, s.ElapsedActive = 0, 0, 0
@@ -192,35 +197,85 @@ func Restart(p Policy, s State, now int64) State {
 // Sample receives a single byte delta summed over all matching addresses and apps.
 // A positive first delta can start a countdown but cannot backfill usage.
 func Sample(p Policy, s State, now, bytes int64, valid bool) State {
+	return sample(p, s, now, SampleSeconds, bytes, valid, true)
+}
+
+// SampleInterval receives an aggregate delta observed over seconds consecutive
+// seconds. A cumulative-counter caller uses it only when its previous snapshot
+// is exactly that old, so a delayed poll still covers the whole interval.
+// A first observation establishes a baseline without charging.
+func SampleInterval(p Policy, s State, now, seconds, bytes int64, valid bool) State {
+	if seconds < 1 || seconds > MaxSampleAge {
+		return Sample(p, s, now, bytes, false)
+	}
+	if seconds == SampleSeconds {
+		return Sample(p, s, now, bytes, valid)
+	}
+	return sample(p, s, now, seconds, bytes, valid, false)
+}
+
+func sample(p Policy, s State, now, window, bytes int64, valid, fixed bool) State {
+	if s.Day != "" && now > 0 && date(now) < s.Day {
+		// A queued sample from an earlier day must not be charged after a
+		// midnight timer tick has already rolled the daily allowance, and it
+		// must not roll Day backward.
+		s.LastSample = 0
+		return s
+	}
 	s = Tick(p, s, now)
 	if !p.Enabled || s.Pending || s.RestUntil > 0 || exhausted(p, s) {
 		s.LastSample = 0
 		return s
 	}
+	// A repeated observation for the same second is a no-op even when it is
+	// marked invalid. It must not turn a valid baseline into a gap.
+	if s.LastSample > 0 && now == s.LastSample {
+		return s
+	}
 	if !valid || bytes < 0 || now <= 0 {
 		return interrupted(s)
 	}
-	step := now - s.LastSample
-	if step == 0 {
-		return s
-	}
-	if s.LastSample > 0 && (step < 0 || step > SampleSeconds) {
-		s = interrupted(s)
-		s.LastSample, s.Gap = now, false
-		return s
-	}
-	if s.LastSample == 0 || date(s.LastSample) != date(now) {
-		step = 0
+	step := window
+	if fixed {
+		step = now - s.LastSample
+		if step == 0 {
+			return s
+		}
+		if s.LastSample > 0 && (step < 0 || step > SampleSeconds) {
+			s = interrupted(s)
+			s.LastSample, s.Gap = now, false
+			return s
+		}
+		if s.LastSample == 0 || date(s.LastSample) != date(now) {
+			step = 0
+		}
+	} else {
+		if s.LastSample > 0 && now-s.LastSample != window {
+			s = interrupted(s)
+			s.LastSample, s.Gap = now, false
+			return s
+		}
+		if s.LastSample > 0 && date(s.LastSample) != date(now) {
+			// A multi-second interval crossing midnight cannot be split
+			// safely between days; treat it as a fresh baseline.
+			s.LastSample, s.Gap = now, false
+			return s
+		}
+		if s.LastSample == 0 {
+			step = 0
+		}
 	}
 	s.LastSample, s.Gap = now, false
-	window := step
-	if window == 0 {
-		window = SampleSeconds
+	return applySample(p, s, now, step, window, bytes)
+}
+
+func applySample(p Policy, s State, now, step, window, bytes int64) State {
+	if window < 1 {
+		window = 1
 	}
 	if bytes == 0 || bytes/window < p.ThresholdBPS {
 		return s
 	}
-
 	if p.SessionSeconds > 0 && p.Clock == ClockElapsed && s.Deadline == 0 {
 		s.Deadline = now + p.SessionSeconds - s.SessionUsed
 	}

@@ -42,7 +42,7 @@ func reportSample(item allowance, d usage.Delta, now int64, prev activity, w rep
 	}
 	valid := d.DeviceValid && d.Online && !item.Conflict
 	item.State = quota.Sample(p, before, now, 0, valid)
-	fresh := d.DeviceContinuous && before.LastSample == now-1 && !before.Gap &&
+	fresh := d.DeviceContinuous && before.LastSample == now-quota.SampleSeconds &&
 		item.State.LastSample == now && (now+8*3600)%86400 != 0
 	view.CandidateSeconds = 0
 	if !fresh || !valid {
@@ -51,6 +51,10 @@ func reportSample(item allowance, d usage.Delta, now int64, prev activity, w rep
 	}
 	all, delta := d.AllBytes, d.DeviceBytes
 	if !d.Complete || delta > math.MaxInt64-w.Bytes || w.Seconds >= view.ReportWindowSeconds {
+		if !item.State.Gap {
+			item.State.Gaps++
+		}
+		item.State.Gap = true
 		view.BatchStatus = "计数器变化或上报超时，已丢弃未确认时段"
 		return item, recordActivity(prev, before, item, now, 0, nil), reportWindow{}, view
 	}

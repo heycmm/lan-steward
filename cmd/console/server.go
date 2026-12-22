@@ -31,15 +31,16 @@ type consoleConfig struct {
 }
 
 type consoleServer struct {
-	cfg       consoleConfig
-	host      string
-	useTLS    bool
-	network   netip.Prefix
-	vpn       netip.Addr
-	store     *sessions
-	files     localFiles
-	limiter   throttle
-	transport *http.Transport
+	cfg           consoleConfig
+	host          string
+	useTLS        bool
+	network       netip.Prefix
+	vpn           netip.Addr
+	store         *sessions
+	files         localFiles
+	limiter       throttle
+	transport     *http.Transport
+	ruleTransport *http.Transport
 }
 
 // Check the entire management prefix. A private first address alone may
@@ -102,17 +103,28 @@ func newConsole(cfg consoleConfig) (*consoleServer, error) {
 		store.cookie.Name = "lan-steward-http-" + u.Port()
 		store.cookie.Secure = false
 	}
-	transport := &http.Transport{
+	return &consoleServer{
+		cfg: cfg, host: u.Host, useTLS: u.Scheme == "https", network: cidr, vpn: vpn, store: store, transport: gatewayTransport(cfg.socket),
+		ruleTransport: gatewayTransport(cfg.socket + ".rules"),
+		files:         localFiles{inventory: "/inventory", logs: "/logs", sessions: cfg.sessions},
+	}, nil
+}
+
+// Separate transports prevent an idle connection for one Unix socket from
+// satisfying a request for the other, despite their common loopback Host.
+func gatewayTransport(socket string) *http.Transport {
+	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			dialer := net.Dialer{Timeout: 3 * time.Second}
-			return dialer.DialContext(ctx, "unix", cfg.socket)
+			return dialer.DialContext(ctx, "unix", socket)
 		},
 		DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 40 * time.Second,
 	}
-	return &consoleServer{
-		cfg: cfg, host: u.Host, useTLS: u.Scheme == "https", network: cidr, vpn: vpn, store: store, transport: transport,
-		files: localFiles{inventory: "/inventory", logs: "/logs", sessions: cfg.sessions},
-	}, nil
+}
+
+func ruleEndpoint(p string) bool {
+	id, ok := strings.CutPrefix(p, "/api/rule-scope/")
+	return ok && id != "" && !strings.Contains(id, "/")
 }
 
 type sessionView struct {
@@ -242,7 +254,11 @@ func (s *consoleServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			forbidden(w, r, "submit", "请从本地管理页提交请求")
 			return
 		}
-		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		limit := int64(64 << 10)
+		if ruleEndpoint(p) || p == "/api/blocks/batch" {
+			limit = 256 << 10
+		}
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			reject(w, 413, "请求过大或读取失败")
 			return
@@ -295,8 +311,12 @@ func (s *consoleServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.android(w, r)
 	case r.Method == http.MethodGet && (p == "/admin/devices" || p == "/admin/logs" || p == "/admin/catalog") || post && p == "/admin/devices/rename":
 		s.files.localAdmin(w, s.internalRequest(r, body))
+	case (post || r.Method == http.MethodGet) && ruleEndpoint(p):
+		proxy(w, s.internalRequest(r, body), s.ruleTransport)
+	case p == "/api/rule-scope" || strings.HasPrefix(p, "/api/rule-scope/"):
+		reject(w, 404, "未找到规则")
 	case strings.HasPrefix(p, "/api/") && (post || r.Method == http.MethodGet):
-		s.proxy(w, s.internalRequest(r, body))
+		proxy(w, s.internalRequest(r, body), s.transport)
 	default:
 		reject(w, 404, "未找到资源")
 	}
@@ -347,8 +367,8 @@ func (s *consoleServer) internalRequest(r *http.Request, body []byte) *http.Requ
 	return req
 }
 
-func (s *consoleServer) proxy(w http.ResponseWriter, req *http.Request) {
-	res, err := s.transport.RoundTrip(req)
+func proxy(w http.ResponseWriter, req *http.Request, transport *http.Transport) {
+	res, err := transport.RoundTrip(req)
 	if err != nil {
 		reject(w, 502, "网关服务暂不可用")
 		return

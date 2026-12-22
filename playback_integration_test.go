@@ -11,6 +11,100 @@ import (
 	"lansteward/internal/quota"
 )
 
+func TestVideoFirstBaselineEvidenceAnchorsCacheGap(t *testing.T) {
+	const client, mac, movie = "192.0.2.20", "02:00:00:00:00:20", "Video"
+	p := quota.Policy{ID: "first", Clients: []string{client}, Apps: []string{movie}, Enabled: true,
+		Clock: quota.ClockTraffic, ThresholdBPS: 10, DailySeconds: 3600,
+		VideoApp: movie, VideoGapSeconds: 20}
+	if err := quota.Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	empty := observed{valid: true, macs: map[string]string{client: mac}}
+	burst := observed{valid: true, macs: map[string]string{client: mac},
+		payload: map[appKey]counts{{client, movie}: {connection: videoBurstBytes}}}
+	now := int64(1797000000)
+	item, live := allowance{Policy: p}, activity{}
+	item, live = samplePolicy(item, burst, now, live)
+	if item.State.Used != 0 {
+		t.Fatalf("first sample backfilled usage: %+v", item.State)
+	}
+	for i := int64(1); i <= 5; i++ {
+		item, live = samplePolicy(item, empty, now+i, live)
+	}
+	item, live = samplePolicy(item, burst, now+6, live)
+	if item.State.Used != 6 || item.State.EstimatedToday != 5 {
+		t.Fatalf("first baseline video evidence did not anchor the cached gap: %+v", item.State)
+	}
+}
+
+func TestVideoGapSurvivesShortDNSLease(t *testing.T) {
+	const client, mac, movie, host, remote = "192.0.2.20", "02:00:00:00:00:20", "腾讯视频", "movie.video.example.org", "198.51.100.1"
+	idx, err := compile(seed(), map[string]string{host: movie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &service{preview: true, cfg: settings{Config: gateway.Config{Clients: []string{client}}}, index: idx}
+	if err := s.initQuotas(); err != nil {
+		t.Fatal(err)
+	}
+	q := s.usage
+	q.mode, q.lan = "packet", netip.MustParsePrefix("192.0.2.9/24")
+	p := quota.Policy{Clients: []string{client}, Apps: []string{movie}, Enabled: true, Clock: quota.ClockTraffic,
+		ThresholdBPS: 10, DailySeconds: 3600, VideoApp: movie, VideoGapSeconds: 60}
+	if err := s.saveEdit("save", p, 0); err != nil {
+		t.Fatal(err)
+	}
+	s.observe(client, host, netip.MustParseAddr(remote), 8)
+	start := time.Now().Unix()
+	if (start+8*3600)%86400 >= 86400-120 {
+		start -= 120
+	}
+	burst := meter.Row{Pair: meter.Pair{Client: client, Remote: remote}, MAC: mac, Bytes: 128 * 1024}
+	for i := int64(0); i <= 41; i++ {
+		sample := meter.Sample{At: start + i, OK: true}
+		if i == 1 || i == 41 {
+			sample.Rows = []meter.Row{burst}
+		}
+		if err := s.advance(&sample, start+i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := q.items[0].State
+	if state.Used != 41 || state.EstimatedToday != 39 {
+		t.Fatalf("video gap lost after short DNS lease expired: %+v", state)
+	}
+}
+
+func TestVideoPendingDoesNotCrossMidnightAfterTick(t *testing.T) {
+	const client, mac, movie = "192.0.2.20", "02:00:00:00:00:20", "Video"
+	p := quota.Policy{ID: "video", Clients: []string{client}, Apps: []string{movie},
+		Enabled: true, Clock: quota.ClockTraffic, ThresholdBPS: 10, DailySeconds: 3600,
+		SessionSeconds: 1800, RestSeconds: 1800, VideoApp: movie, VideoGapSeconds: 120}
+	if err := quota.Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	midnight := time.Date(2026, 5, 4, 16, 0, 0, 0, time.UTC).Unix()
+	empty := observed{valid: true, macs: map[string]string{client: mac}}
+	burst := observed{valid: true, macs: map[string]string{client: mac},
+		payload: map[appKey]counts{{client, movie}: {connection: videoBurstBytes}}}
+	item, live := allowance{Policy: p}, activity{}
+	item, live = samplePolicy(item, empty, midnight-7, live)
+	item, live = samplePolicy(item, burst, midnight-6, live)
+	for at := midnight - 5; at < midnight; at++ {
+		item, live = samplePolicy(item, empty, at, live)
+	}
+	if live.PendingSeconds != 5 || item.State.Used != 1 {
+		t.Fatalf("pending setup failed: %+v %+v", item.State, live)
+	}
+	// The 1s timer Tick runs before the midnight batch.
+	item.State = quota.Tick(p, item.State, midnight)
+	item, live = samplePolicy(item, empty, midnight, live)
+	item, live = samplePolicy(item, burst, midnight+1, live)
+	if item.State.Used != 1 || item.State.EstimatedToday != 0 || item.State.EstimatedSession != 0 {
+		t.Fatalf("pre-midnight pending seconds credited to the new day: %+v live=%+v", item.State, live)
+	}
+}
+
 func TestVideoContinuitySharesOneQuota(t *testing.T) {
 	const client, mac = "192.0.2.20", "02:00:00:00:00:20"
 	const movie, news = "腾讯视频", "知乎"

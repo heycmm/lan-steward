@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
+	"unicode"
 
 	"lansteward/internal/ikuai"
 	"lansteward/internal/quota"
@@ -46,10 +49,16 @@ func (s *service) bindNative(path string) error {
 	}
 	timers := make([]*nativeTimer, 0, len(bindings))
 	for _, binding := range bindings {
-		timers = append(timers, &nativeTimer{
+		timer := &nativeTimer{
+			anchor:        binding.Rule.Fingerprint,
 			nativeBinding: binding,
 			view:          nativeStatus{RuleID: binding.Rule.ID, Status: "正在核对爱快规则", Groups: []string{}, Protocols: []string{}},
-		})
+		}
+		if err := timer.loadRuleSelection(); err != nil {
+			reader.Close()
+			return err
+		}
+		timers = append(timers, timer)
 	}
 	s.router = &nativeSource{cfg: cfg, reader: reader}
 	s.native = timers
@@ -63,10 +72,13 @@ func (s *service) bindNative(path string) error {
 // before any reader starts so one identity cannot operate another switch.
 func (s *service) nativeBindings(data []byte) ([]nativeBinding, error) {
 	var bindings []nativeBinding
-	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
-		data = append(append([]byte{'['}, data...), ']')
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		data = append(append([]byte{'['}, trimmed...), ']')
 	}
-	if json.Unmarshal(data, &bindings) != nil || len(bindings) == 0 || len(bindings) > 256 {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&bindings) != nil || decoder.Decode(new(any)) != io.EOF || len(bindings) == 0 || len(bindings) > 256 {
 		return nil, errors.New("invalid iKuai timer binding list")
 	}
 	ids, clients, macs, rules := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[int]bool{}
@@ -75,7 +87,7 @@ func (s *service) nativeBindings(data []byte) ([]nativeBinding, error) {
 		if err := b.Session.validate(); err != nil {
 			return nil, err
 		}
-		if b.ReportWindowSeconds < 0 || b.ReportWindowSeconds > 300 || b.ID == "" || b.Rule.ID <= 0 || len(b.Rule.Fingerprint) != 64 {
+		if b.ReportWindowSeconds < 0 || b.ReportWindowSeconds > 300 || b.ID == "" || b.Rule.ID <= 0 || !hexFingerprint(b.Rule.Fingerprint) {
 			return nil, errors.New("invalid iKuai timer binding")
 		}
 		ip, err := netip.ParseAddr(b.Client)
@@ -89,10 +101,43 @@ func (s *service) nativeBindings(data []byte) ([]nativeBinding, error) {
 		if ids[b.ID] || clients[b.Client] || macs[mac.String()] || rules[b.Rule.ID] {
 			return nil, errors.New("duplicate iKuai timer policy, device, address or rule")
 		}
+		groups := make([]ikuai.Group, 0, len(b.Groups))
+		groupNames := map[string]bool{}
+		for _, g := range b.Groups {
+			name := strings.TrimSpace(g.Name)
+			if name == "" || name != g.Name || strings.IndexFunc(name, unicode.IsControl) >= 0 || groupNames[name] {
+				return nil, errors.New("invalid or duplicate iKuai protocol group binding")
+			}
+			seen := map[string]bool{}
+			members := make([]string, 0, len(g.Members))
+			for _, member := range g.Members {
+				trimmed := strings.TrimSpace(member)
+				if trimmed == "" || strings.IndexFunc(trimmed, unicode.IsControl) >= 0 || seen[trimmed] {
+					return nil, errors.New("invalid or duplicate iKuai protocol group member")
+				}
+				seen[trimmed] = true
+				members = append(members, trimmed)
+			}
+			groupNames[name] = true
+			groups = append(groups, ikuai.Group{Name: name, Members: members})
+		}
 		ids[b.ID], clients[b.Client], macs[mac.String()], rules[b.Rule.ID] = true, true, true, true
 		bindings[i].Rule.MAC = mac.String()
+		bindings[i].Groups = groups
 	}
 	return bindings, nil
+}
+
+func hexFingerprint(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for _, c := range value {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *service) nativeClients() []string {

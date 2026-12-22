@@ -158,6 +158,9 @@ func (s *service) editQuota(action string, p quota.Policy, restUntil int64) erro
 	}
 	n.op.Lock()
 	defer n.op.Unlock()
+	if n.pendingEdit != nil {
+		return errors.New("正在核对上一次爱快规则保存结果，请稍后刷新")
+	}
 	if err := s.saveEdit(action, p, restUntil); err != nil {
 		return err
 	}
@@ -240,7 +243,7 @@ func (s *service) saveEdit(action string, p quota.Policy, restUntil int64) error
 	}
 	if n := s.timerFor(p.ID); n != nil {
 		n.meter = nativeMeter{}
-		n.pollAt = 0
+		n.nextPoll = time.Time{}
 	}
 	if action == "save" || action == "delete" {
 		delete(q.sessions, p.ID)

@@ -18,16 +18,38 @@ func videoEvidence(p quota.Policy, o observed) bool {
 // Settlement is retrospective. The anchor lives only in the policy's
 // current activity record, never on disk. Each pending second was validated
 // and left unbilled by the regular meter, including all concurrent apps.
+// sameBeijingDay compares sample timestamps because Tick may have already
+// advanced State.Day at midnight before the midnight sample is processed.
+func sameBeijingDay(a, b int64) bool {
+	return a > 0 && b > 0 && (a+8*3600)/86400 == (b+8*3600)/86400
+}
+
 func settlePlayback(item allowance, before quota.State, prev, live activity, now int64, o observed) (allowance, activity) {
 	p, s := item.Policy, item.State
-	if now <= prev.end {
-		if now < prev.end || !o.valid || item.Conflict {
-			live.anchor, live.PendingSeconds = 0, 0
-		}
+	if now == prev.end {
+		return item, live
+	}
+	if now < prev.end {
+		live.anchor, live.PendingSeconds = 0, 0
+		return item, live
+	}
+	crossed := before.LastSample > 0 && !sameBeijingDay(before.LastSample, now)
+	if crossed {
+		live.anchor, live.PendingSeconds = 0, 0
+		live.LastEstimate, live.LastEstimateAt = 0, 0
 		return item, live
 	}
 	if before.Day == s.Day {
 		live.LastEstimate, live.LastEstimateAt = prev.LastEstimate, prev.LastEstimateAt
+	}
+	// The first positive second after policy creation, restart or a gap is a
+	// baseline for the regular meter (it cannot backfill usage), but it is
+	// still valid evidence that a video interval started. Anchor it so a
+	// following cached-playback pause can be estimated.
+	if before.LastSample == 0 && s.LastSample == now && (before.Day == "" || before.Day == s.Day) &&
+		!item.Conflict && !s.Pending && s.RestUntil == 0 && p.Enabled && quota.Reason(p, s, now) == "" && videoEvidence(p, o) {
+		live.anchor = now
+		return item, live
 	}
 	if live.At != now || s.Gap || item.Conflict || before.Day != s.Day || !o.valid || !p.Enabled || s.Pending || s.RestUntil > 0 || quota.Reason(p, s, now) != "" {
 		return item, live

@@ -143,7 +143,10 @@ func getPage(ctx context.Context, client *http.Client, endpoint, token string, p
 
 // The API uses "data" for incompatible row types on different endpoints.
 func getResults(ctx context.Context, client *http.Client, endpoint, token string, page int) (json.RawMessage, error) {
-	address := fmt.Sprintf("%s?page=%d&limit=%d", endpoint, page, pageSize)
+	return getAt(ctx, client, fmt.Sprintf("%s?page=%d&limit=%d", endpoint, page, pageSize), token)
+}
+
+func getAt(ctx context.Context, client *http.Client, address, token string) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, errors.New("invalid request URL")
@@ -158,7 +161,7 @@ func getResults(ctx context.Context, client *http.Client, endpoint, token string
 		if !retryable || attempt >= 3 {
 			return result, err
 		}
-		slog.WarnContext(ctx, "retrying iKuai GET", "path", req.URL.Path, "page", page, "attempt", attempt, "error", err)
+		slog.WarnContext(ctx, "retrying iKuai GET", "path", req.URL.Path, "page", req.URL.Query().Get("page"), "attempt", attempt, "error", err)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()

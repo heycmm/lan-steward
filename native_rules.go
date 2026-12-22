@@ -57,6 +57,12 @@ func (router *nativeSource) checkRule(ctx context.Context, binding nativeBinding
 // Caller holds n.op. Commit the intent first, then start the break on a
 // verified enabled readback. Local meter acknowledgements cannot start it.
 func (s *service) syncNative(ctx context.Context, n *nativeTimer) error {
+	if n.pendingEdit != nil {
+		if err := s.reconcileRuleSelection(ctx, n); err != nil {
+			n.nextPoll = time.Now().Add(5 * time.Second)
+			return err
+		}
+	}
 	q := s.usage
 	q.mu.Lock()
 	a := q.items[n.position(q)]

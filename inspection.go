@@ -15,6 +15,11 @@ import (
 	"lansteward/internal/meter"
 )
 
+// Classifier state outlives short idle periods. A connection that resumes after
+// a pause is revived by its next meter row; denied tuples are retained even
+// longer while the restriction is active.
+const connectionTTL int64 = 30 * 60
+
 // The in-memory key uses the original client side of NAT in both directions.
 // Never retain a hostname, URL or packet body in the connection table.
 type connection struct {
@@ -69,6 +74,20 @@ func (s *service) classify(ev classification, now int64) bool {
 	old := d.tracked[ev.Flow]
 	// A fresh SYN or UDP session invalidates a previous port assignment.
 	if ev.Host == "" {
+		if ev.Proto == 17 && old.app != "" {
+			// A UDP idle reset may be followed by short-header QUIC packets
+			// that cannot be reclassified. Keep an active denied attribution
+			// until a new hostname arrives instead of releasing the tuple.
+			s.mu.Lock()
+			app, found := s.index.names[old.app]
+			denied := found && s.deniedLocked(ev.Client, app, time.Unix(now, 0))
+			s.mu.Unlock()
+			if denied {
+				old.until = now + connectionTTL
+				d.tracked[ev.Flow] = old
+				return false
+			}
+		}
 		delete(d.tracked, ev.Flow)
 		return old.app != ""
 	}
@@ -98,7 +117,7 @@ func (s *service) classify(ev classification, now int64) bool {
 	if app.Name != "" && (old.app != app.Name || old.until <= now || old.mac != addr.String()) {
 		d.identified++
 	}
-	d.tracked[ev.Flow] = connection{app: app.Name, mac: addr.String(), until: now + 180}
+	d.tracked[ev.Flow] = connection{app: app.Name, mac: addr.String(), until: now + connectionTTL}
 	return conflict || limited || old.app != "" && app.Name != old.app
 }
 
@@ -119,27 +138,55 @@ func (s *service) connectionLimits(now int64) []meter.Flow {
 	if d == nil {
 		return nil
 	}
-	d.sweep(now)
 	var denied []meter.Flow
 	s.mu.Lock()
+	at := time.Unix(now, 0)
 	for f, conn := range d.tracked {
-		if conn.app == "" || conn.until <= now {
+		if conn.app == "" {
+			if conn.until <= now {
+				delete(d.tracked, f)
+			}
 			continue
 		}
 		app, found := s.index.names[conn.app]
-		if !found || !s.deniedLocked(f.Client, app, time.Unix(now, 0)) {
+		if !found {
+			if conn.until <= now {
+				delete(d.tracked, f)
+			}
 			continue
 		}
-		allowed := true
-		for _, a := range s.usage.items {
-			if a.Policy.Enabled && slices.Contains(a.Policy.Clients, f.Client) && (a.Conflict || a.MAC != "" && a.MAC != conn.mac) {
-				allowed = false
-				break
+		if !s.deniedLocked(f.Client, app, at) {
+			if conn.until <= now {
+				delete(d.tracked, f)
+			}
+			continue
+		}
+		// A denied tuple stays enforced while its restriction lasts, even if
+		// the classifier has not seen traffic for its idle deadline. Only
+		// quota-derived denials are suppressed by a quota MAC conflict;
+		// manual blocks and category pauses remain independent.
+		if !s.manualDeniedLocked(f.Client, app, at) {
+			allowed := true
+			for _, a := range s.usage.items {
+				if a.Policy.Enabled && slices.Contains(a.Policy.Clients, f.Client) && (a.Conflict || a.MAC != "" && a.MAC != conn.mac) {
+					allowed = false
+					break
+				}
+			}
+			if !allowed {
+				if conn.until <= now {
+					delete(d.tracked, f)
+				}
+				continue
 			}
 		}
-		if allowed {
-			denied = append(denied, f)
+		if conn.until <= now {
+			// Keep the mapping long enough for a resumed connection to be
+			// metered again after the restriction ends, without re-blocking it.
+			conn.until = now + connectionTTL
+			d.tracked[f] = conn
 		}
+		denied = append(denied, f)
 	}
 	s.mu.Unlock()
 	slices.SortFunc(denied, func(a, b meter.Flow) int {

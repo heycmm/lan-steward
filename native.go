@@ -23,26 +23,31 @@ type nativeSource struct {
 type nativeStatus struct {
 	Session *sessionView `json:"session,omitempty"`
 	batchStatus
-	Ready      bool     `json:"ready"`
-	Online     bool     `json:"online"`
-	Confirmed  bool     `json:"confirmed"`
-	Enabled    bool     `json:"enabled"`
-	Status     string   `json:"status"`
-	LastSample int64    `json:"last_sample"`
-	RuleID     int      `json:"rule_id"`
-	Protocols  []string `json:"protocols"`
-	Groups     []string `json:"groups"`
+	Ready        bool          `json:"ready"`
+	Online       bool          `json:"online"`
+	Confirmed    bool          `json:"confirmed"`
+	Enabled      bool          `json:"enabled"`
+	Status       string        `json:"status"`
+	LastSample   int64         `json:"last_sample"`
+	RuleID       int           `json:"rule_id"`
+	Protocols    []string      `json:"protocols"`
+	Groups       []string      `json:"groups"`
+	GroupDetails []ikuai.Group `json:"group_details,omitempty"`
 }
 
 type nativeTimer struct {
 	nativeBinding
+	anchor      string
+	pendingEdit *ikuai.RuleEdit
+	priorLabels []string
 	// Serialize each device's edits, sample and rule check. Router I/O never
 	// holds usage.mu. Both meter and view are published under usage.mu.
-	op              sync.Mutex
-	meter           nativeMeter
-	scope           usage.Scope
-	view            nativeStatus
-	pollAt, checked int64
+	op       sync.Mutex
+	meter    nativeMeter
+	scope    usage.Scope
+	view     nativeStatus
+	nextPoll time.Time
+	checked  int64
 }
 
 func (n *nativeTimer) plan() nativePlan {
@@ -51,6 +56,7 @@ func (n *nativeTimer) plan() nativePlan {
 
 func (n *nativeTimer) status(now int64) nativeStatus {
 	v := n.view
+	v.GroupDetails = n.Groups
 	v.batchStatus = n.meter.report
 	if n.Session == nil || n.Session.Mode != sessionEnforce {
 		v.ReportWindowSeconds = n.ReportWindowSeconds
@@ -187,11 +193,15 @@ func (s *service) publishNative(n *nativeTimer, f nativeFrame, view nativeStatus
 func (s *service) tickNative(ctx context.Context, n *nativeTimer) error {
 	n.op.Lock()
 	defer n.op.Unlock()
-	at := time.Now().Unix()
-	if at < n.pollAt {
+	start := time.Now()
+	if start.Before(n.nextPoll) {
 		return nil
 	}
-	n.pollAt = at + 1
+	at := start.Unix()
+	n.nextPoll = start.Add(time.Second)
+	if n.pendingEdit != nil {
+		return s.syncNative(ctx, n)
+	}
 	f, due, err := s.beginNative(n, at)
 	if err != nil {
 		return err
@@ -203,7 +213,7 @@ func (s *service) tickNative(ctx context.Context, n *nativeTimer) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	if sampleErr == nil && time.Now().Unix() > at+1 {
+	if sampleErr == nil && time.Since(start) > 2*time.Second {
 		sampleErr = errors.New("stale iKuai activity sample")
 	}
 	plan := n.plan()
@@ -226,10 +236,16 @@ func (s *service) tickNative(ctx context.Context, n *nativeTimer) error {
 	a := next.item
 	desired := quota.Reason(a.Policy, a.State, at) != ""
 	if sampleErr == nil && !view.Online && view.Confirmed && !desired && !view.Enabled {
-		n.pollAt = at + 4
+		delay := 4 * time.Second
 		if a.State.Deadline > 0 {
-			n.pollAt = min(n.pollAt, a.State.Deadline)
+			if until := time.Until(time.Unix(a.State.Deadline, 0)); until < delay {
+				delay = until
+			}
 		}
+		if delay < 0 {
+			delay = 0
+		}
+		n.nextPoll = start.Add(delay)
 	}
 	if view.Confirmed && (desired != view.Enabled || a.State.Pending || at-n.checked >= 15) || !view.Confirmed && at-n.checked >= 3 {
 		return s.syncNative(ctx, n)

@@ -126,7 +126,21 @@ func (s *service) change(k scope, action, version string, now time.Time) error {
 	default:
 		return errors.New("不支持的动作")
 	}
+	s.signalRefresh()
 	return nil
+}
+
+// Wake the quota loop after a DNS-policy change so IP/connection restrictions
+// are pushed immediately instead of waiting for the next timer tick.
+func (s *service) signalRefresh() {
+	q := s.usage
+	if q == nil || q.refresh == nil {
+		return
+	}
+	select {
+	case q.refresh <- struct{}{}:
+	default:
+	}
 }
 
 func facts(rows []row, budget int64) []advisor.Fact {

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import { Activity, ArrowLeft, Check, ChevronDown, Coffee, Monitor, Pause, Pencil, Play, Plus, Radio, RefreshCw, Search, Timer, Trash2, X } from "lucide-react";
 import { duration as elapsed, message as errorText, fmt, request, post, type Device } from "./shared";
+import { RulePicker, type RuleEntry, type RuleGroup } from "./RulePicker";
+import { RuleEditor } from "./RuleEditor";
 import "./quotas.css";
 
 type Props = {devices: Device[]; nativeClients:string[]; lanAccess:boolean; initialClient: string; notify: (message: string) => void};
@@ -29,7 +31,7 @@ export const connectionScope="连接级阻断，未识别连接放行。已收�
 export type NativeRule={
   session?:SessionReading;
   ready:boolean;online:boolean;confirmed:boolean;enabled:boolean;status:string;last_sample:number;
-  rule_id:number;protocols:string[];groups:string[];
+  rule_id:number;protocols:string[];groups:string[];group_details?:RuleGroup[];
   report_window_seconds?:number;candidate_seconds?:number;last_batch_at?:number;last_batch_seconds?:number;batch_status?:string;
 };
 type AppActivity={name:string;bytes:number;source:"connection"|"dns"|"both"|"ikuai"};
@@ -68,7 +70,7 @@ export function currentActivity(sample:TrafficSample,activity:NetworkActivity|un
   return activity;
 }
 
-type Catalog = {ikuai?:{groups:LegacyGroup[]};entries: {name: string; category: string; subcategory: string}[]};
+type Catalog = {ikuai?:{groups:LegacyGroup[]};entries: RuleEntry[]};
 type LegacyGroup = {name: string; members: string[]};
 type Confirmation = {action: "delete"|"rest"|"resume"; item: Item};
 type Selection = {values: string[]; change: (next: string[])=>void};
@@ -133,7 +135,7 @@ export function SessionReport({item,plan,now}:{item:SessionItem;plan:Timing;now:
       {!status&&reading.candidate_seconds>0&&<span className="lsq-pending"> · {reading.candidate_seconds} 秒待确认{!plan.observe_only&&(local&&compare?"，不额外扣时":"，未扣时")}</span>}
     </p>
     {recent&&<small>最近上报 {eventTime(reading.last_report_at,now)} · 本批新增估算 {reading.last_added} 秒</small>}
-    {local?<small>每 {local.window_seconds} 秒统计一批。同一应用两批达标才确认，中间可隔一批。每批该应用至少 {fmt(local.min_bytes)} 字节，且至少一秒达到 {fmt(Math.max(local.peak_bytes,policy.threshold_bps))} 字节。缓存、暂停和后台传输可能影响估算。</small>:
+    {local?<small>每 {local.window_seconds} 秒统计一批。同一应用再次达标才确认；中间最长 90 秒的静默作为缓存播放合并补计，重叠区间只算一次，超过 90 秒或中断采样会清除候选。每批该应用至少 {fmt(local.min_bytes)} 字节，且至少一秒达到 {fmt(Math.max(local.peak_bytes,policy.threshold_bps))} 字节。缓存、暂停和后台传输可能影响估算。</small>:
       <small>同一应用有两批达标才确认会话，中间可隔一批。每批该应用新增至少 {fmt(reading.min_bytes)} 字节，设备至少一秒达到 {fmt(Math.max(32768,policy.threshold_bps))} 字节。缓存和后台下载可能产生误差。</small>}
   </section>;
 }
@@ -150,19 +152,21 @@ export function BatchReport({native,timing,state,now}:{native:NativeRule;timing:
   </>;
 }
 
-export function NativeScope({native}:{native:NativeRule}):JSX.Element {
-  const groups=native.groups||[], protocols=native.protocols||[];
+export function NativeScope({native,target}:{native:NativeRule;target?:{id:string;client:string;disabled:boolean}}):JSX.Element {
+  const groups=native.groups||[], protocols=native.protocols||[], details=native.group_details||[];
+  const known=groups.every(name=>details.some(g=>g.name===name));
+  const count=new Set([...protocols,...details.filter(g=>groups.includes(g.name)).flatMap(g=>g.members)]).size;
   return <div className="lsq-native">
-    <div className="lsq-heading"><b>爱快识别与阻断 · NAS 计时</b>
+    <div className="lsq-heading"><b>爱快规则 #{native.rule_id}{known&&count>0?" · 已选 "+count+" 项":""}</b>
       <span className={native.confirmed?"":"lsq-warning"}>{ruleState(native)}</span>
     </div>
     <p>{native.status} · {native.online?"设备在线":"设备离线"} · {native.last_sample?"采样 "+at(native.last_sample):"暂无采样"}</p>
     <details className="lsq-apps">
-      <summary>爱快规则 #{native.rule_id} · {protocols.length} 项协议 · {groups.length} 个组<ChevronDown size={15}/></summary>
-      <p>原协议组　{groups.join("、")||"无"}</p>
-      <p>原协议　{protocols.join("、")||"无"}</p>
-      <small>设备和协议范围由爱快原有规则决定，仅供核对。</small>
+      <summary>{protocols.length} 项单独选择 · {groups.length} 个协议组<ChevronDown size={15}/></summary>
+      {groups.map(name=><p key={name}><b>{name}</b>　{details.find(g=>g.name===name)?.members.join("、")||"成员待核对"}</p>)}
+      <p><b>单项</b>　{protocols.join("、")||"无"}</p>
     </details>
+    {target&&<RuleEditor target={{id:target.id,client:target.client,rule:native.rule_id}} disabled={target.disabled}/>}
   </div>;
 }
 
@@ -255,7 +259,7 @@ function LegacyGroups({apps,values,change,imported}:Selection & {apps:string[];i
   },[imported]);
   return <details className="lsq-group lsq-legacy">
     <summary><ChevronDown size={16}/>引用旧协议组<small>{groups?.length ?? "…"}</small></summary>
-    <p>{error?"无法读取旧协议组。"+error:!groups?"正在读取协议组…":!groups.length?"暂无旧协议组。":"仅添加当前可匹配的应用。保存后，原组变化不会自动调整配额。"}</p>
+    <p>{error?"无法读取旧协议组。"+error:!groups?"正在读取协议组…":!groups.length?"暂无旧协议组。":"按整个组操作，仅包含本地可匹配的应用，不受上方筛选影响。保存后不会跟随原组变化。"}</p>
     {groups?.map(group=>{
       const members=Array.from(new Set((group.members||[]).map(n=>n.trim()).filter(Boolean)));
       const matching=members.flatMap(member=>{
@@ -264,53 +268,24 @@ function LegacyGroups({apps,values,change,imported}:Selection & {apps:string[];i
         return found.length===1?found:[];
       });
       const usable=Array.from(new Set(matching));
-      const chosen=usable.every(name=>values.includes(name));
+      const included=usable.filter(name=>values.includes(name)).length;
       return <div key={group.name} className="lsq-heading">
         <div><b>{group.name}</b><p>可用 {usable.length} 项 · 未映射 {members.length-matching.length} 项</p></div>
-        <button disabled={chosen} onClick={()=>change(merge(values,usable))}>
-          {!usable.length?"暂无可用项":chosen?"已全部选中":"选中可用项"}
-        </button>
+        <div className="lsq-chips">
+          <button disabled={included===usable.length} onClick={()=>change(merge(values,usable))}>选中本组 {usable.length-included}</button>
+          <button disabled={!included} onClick={()=>change(values.filter(name=>!usable.includes(name)))}>取消本组 {included}</button>
+        </div>
       </div>;
     })}
   </details>;
 }
 
-function AppPicker({values,change,apps,categories,imported}: Selection & {apps:string[];imported?:LegacyGroup[]|null;categories:Map<string,string>}):JSX.Element {
-  const [term,setTerm]=useState("");
-  const [only,setOnly]=useState(false);
-  const query=term.trim().toLowerCase();
-  const groups=new Map<string,string[]>();
-  for(const name of apps) {
-    const title=categories.get(name)||"未分类";
-    if((only && !values.includes(name)) || !(title+" "+name).toLowerCase().includes(query)) continue;
-    if(!groups.has(title)) groups.set(title,[]);
-    groups.get(title)!.push(name);
-  }
-  const visible=[...groups.values()].flat();
+function AppPicker({values,change,apps,categories,imported}: Selection & {apps:string[];imported?:LegacyGroup[]|null;categories:Map<string,RuleEntry>}):JSX.Element {
+  const entries=useMemo(()=>apps.map(name=>categories.get(name)??{name,category:"未分类"}),[apps,categories]);
   return <>
-    <SearchBox name="搜索应用或分类" value={term} onChange={setTerm}/>
-    <div className="lsq-chips">
-      <button aria-pressed={only} onClick={()=>{setTerm("");setOnly(!only);}}>已选 {values.length}</button>
-      <button disabled={visible.every(n=>values.includes(n))} onClick={()=>change(merge(values,visible))}>全选可见项 · {visible.length}</button>
-      <button disabled={!values.length} onClick={()=>change([])}>清空</button>
-    </div>
-    {values.length>0 && <p className="lsq-picked" aria-live="polite">
-      {values.slice(0,4).join("、")}{values.length>4?" 等 "+values.length+" 个应用":""}
-    </p>}
+    <RulePicker entries={entries} availableGroups={[]} selection={{protocols:values,groups:[]}}
+      onChange={next=>change(next.protocols)} disabled={false}/>
     {imported!==null&&<LegacyGroups imported={imported} values={values} change={change} apps={apps}/>}
-    {!groups.size && <p>{only?"没有符合条件的已选应用。":"没有符合条件的应用。"}</p>}
-    {[...groups].map(([category,names],i)=>{
-      const count=names.filter(name=>values.includes(name)).length;
-      const all=count===names.length;
-      return <details key={category} className="lsq-group" open={!!query||i===0||only}>
-        <summary><ChevronDown size={16}/>{category}<small>{count} / {names.length}</small></summary>
-        <div className="lsq-grid"><button onClick={()=>change(all?values.filter(v=>!names.includes(v)):merge(values,names))}>
-          {all?"取消本组":query?"全选匹配项":"全选本组"}</button>
-          {names.map(name=><label key={name}><input type="checkbox" value={name} checked={values.includes(name)}
-            onChange={()=>change(toggle(values,name))}/>{name}</label>)}
-        </div>
-      </details>;
-    })}
   </>;
 }
 
@@ -376,7 +351,7 @@ function Limits({policy:p,change,plan,native}:{policy:Policy;native?:NativeRule;
       localEnforced?<p>应用的单秒流量门槛最低为 32 KiB，填写更大数值时按设定值执行。</p>:
       <p>阈值为 0 时，有匹配流量即计时。后台活动也可能计入。{!native&&"DNS 查询次数不会折算为用时。"}</p>}
     {!native&&plan.local_session_mode==="enforce"&&<p>{!localEnforced?
-      "固定倒计时和连续观看估算均按原方式计时。":"此配额按独立网关的会话估算扣时，同一应用两批达标才确认。设置连续观看估算后将改用单应用估算。"}</p>}
+      "固定倒计时和连续观看估算均按原方式计时。":"此配额按独立网关的会话估算扣时，同一应用再次达标才确认，最长合并补计 90 秒静默。设置连续观看估算后将改用单应用估算。"}</p>}
     {!enforce && (native?p.video_app:plan.sample_seconds===1||p.video_app) && (p.clock==="traffic"||!p.session_seconds) && <VideoSettings policy={p} change={change} native={native}/>}
     <label className="lsq-enable"><input type="checkbox" checked={p.enabled} onChange={e=>change({...p,enabled:e.target.checked})}/>启用这条配额</label>
   </>;
@@ -385,7 +360,7 @@ function Limits({policy:p,change,plan,native}:{policy:Policy;native?:NativeRule;
 function Editor({plan,devices,categories,initial,busy,save,close,imported,lanAccess}:{
   lanAccess:boolean;
   imported?:LegacyGroup[];
-  plan:Snapshot;devices:Device[];categories:Map<string,string>;initial:Policy;busy:boolean;
+  plan:Snapshot;devices:Device[];categories:Map<string,RuleEntry>;initial:Policy;busy:boolean;
   save:(policies:Policy[],verified:(ip:string)=>void)=>Promise<void>;close:()=>void;
 }): JSX.Element {
   const [p,change]=useState(initial);
@@ -576,7 +551,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm}:{
       </div>
       <span className={"lsq-state"+(reason||conflict||!preview&&!timing.healthy?" lsq-warning":!enforce&&!batch&&p.enabled&&s.last_charged===s.last_sample&&s.last_sample>0&&freshSample(timing,now)?" lsq-good":"")}>{status}</span>
     </div>
-    {native?<NativeScope native={native}/>:applied && app_flows ? <AppCoverage apps={p.apps} counts={app_flows} connections={item.app_connections}/> :
+    {native?<NativeScope native={native} target={{id:p.id,client:p.clients[0],disabled:busy||conflict}}/>:applied && app_flows ? <AppCoverage apps={p.apps} counts={app_flows} connections={item.app_connections}/> :
       p.apps.length>4 ? <details className="lsq-apps"><summary>{p.apps.slice(0,3).join("、")} 等 {p.apps.length} 个应用 <ChevronDown size={14}/></summary><p>{p.apps.join("、")}</p></details>:
       <p className="lsq-apps">{p.apps.join("、")}</p>}
     <div className="lsq-bars">
@@ -618,7 +593,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm}:{
 
 export function Quotas({devices,initialClient,notify,lanAccess,nativeClients}:Props): JSX.Element {
   const [data,setData]=useState<{plan:Snapshot;received:number}|null>(null);
-  const [categories,setCategories]=useState<Map<string,string>>(new Map());
+  const [categories,setCategories]=useState<Map<string,RuleEntry>>(new Map());
   const [imported,setImported]=useState<LegacyGroup[]>();
   const [catalogError,setCatalogError]=useState("");
   const [error,setError]=useState("");
@@ -656,7 +631,7 @@ export function Quotas({devices,initialClient,notify,lanAccess,nativeClients}:Pr
     let mounted=true;
     request<Catalog>("/api/catalog").then(catalog=>{
       if(mounted)setImported(catalog.ikuai?.groups);
-      if(mounted)setCategories(new Map(catalog.entries.map(app=>[app.name,app.category])));
+      if(mounted)setCategories(new Map(catalog.entries.map(app=>[app.name,app])));
     }).catch(e=>{if(mounted)setCatalogError("未能读取应用分类，当前按名称列出可用应用。"+errorText(e));});
     return ()=>{mounted=false; ticket.current++;};
   },[]);
@@ -704,11 +679,12 @@ export function Quotas({devices,initialClient,notify,lanAccess,nativeClients}:Pr
       for(const p of policies){
         const previous=plan.policies.find(i=>i.policy.id===p.id);
         const latest=current.policies.find(i=>i.policy.id===p.id);
-        if(p.id && (!latest||!previous||!samePolicy(previous.policy,latest.policy)))throw new Error("原配额已变化，请关闭并重新编辑。");
+        const original=editing?.id===p.id ? editing : previous?.policy;
+        if(p.id && (!latest||!original||!samePolicy(original,latest.policy)))throw new Error("原配额已变化，请关闭并重新编辑。");
         if(previous?.native?.rule_id!==latest?.native?.rule_id || previous?.native?.session?.mode!==latest?.native?.session?.mode)throw new Error("爱快绑定或计时方式已变化，请刷新核对。");
         if(latest?.native){
           if(action==="delete"||!sameSet(p.clients,latest.policy.clients)||!sameSet(p.apps,latest.policy.apps)||
-             ((latest.policy.video_app || latest.native.session?.mode==="enforce") && p.clock!==latest.policy.clock) || p.video_app!==latest.policy.video_app)throw new Error("爱快绑定的设备和协议不可修改或删除。");
+             ((latest.policy.video_app || latest.native.session?.mode==="enforce") && p.clock!==latest.policy.clock) || p.video_app!==latest.policy.video_app)throw new Error("请在「选择规则」中调整协议。此处仅能修改时间与启停设置。");
         }else if(p.clients.some(ip=>bound.has(ip)||current.policies.some(i=>i.native&&i.policy.clients.includes(ip)))){
           throw new Error("设备已绑定爱快规则，请编辑原配额。");
         }

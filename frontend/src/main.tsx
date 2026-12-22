@@ -7,7 +7,8 @@ import {Android,useAndroidRelease} from './Android'
 import {Login,Brand,type Session} from './Login'
 import {Overview,Devices,total,type State,type Snapshot,type Inventory} from './Overview'
 import {Library} from './Library'
-import {Quotas} from './Quotas'
+import {NativeScope,Quotas} from './Quotas'
+import {DeviceTarget,deviceLink} from './DeviceTarget'
 import {Maintenance} from './Maintenance'
 
 const allLinks=[
@@ -28,7 +29,7 @@ type Data={state:State;quota:Snapshot;devices:Device[];inventory:Inventory;stamp
 async function snapshot(page:string,ip:string,prev:Data|undefined):Promise<Data>{
   const [base,quota,inv]=await Promise.all([
     request<State>('/api/state'),
-    page==='overview'||!prev?request<Snapshot>('/api/quotas'):prev.quota,
+    page==='overview'||page==='library'||!prev?request<Snapshot>('/api/quotas'):prev.quota,
     request<Inventory>('/admin/devices')
   ])
   const state=!ip||base.client===ip||!base.clients.includes(ip)?base:await request<State>('/api/state?client='+encodeURIComponent(ip))
@@ -41,6 +42,25 @@ async function snapshot(page:string,ip:string,prev:Data|undefined):Promise<Data>
   })
   const devices=[...managed,...inv.devices.filter(d=>!state.clients.includes(d.ip)).map(d=>({...d,managed:false,online:false}))]
   return {state,quota,inventory:inv,devices,last,stamp:performance.now()}
+}
+
+function RuleLibrary({devices,client,quota}:{devices:Device[];client:string;quota:Snapshot}){
+  const rows=quota.policies.filter(item=>item.native&&(!client||item.policy.clients.includes(client)))
+  return <div className="stack">
+    <header className="heading"><div><h1>应用规则库</h1><p>按设备选择计时和拦截的应用，保存前可核对差异。</p></div></header>
+    {!!client&&<DeviceTarget page="library" devices={devices} client={client}/>}
+    {!rows.length&&<p role="status">尚未读取到绑定规则，请刷新核对。</p>}
+    {rows.map(({policy,native,conflict})=>{
+      const ip=policy.clients[0]
+      const device=devices.find(d=>d.ip===ip)
+      return <section key={policy.id} className="panel lsq">
+        <div className="between"><h2>{device?.name||ip}</h2><a href={deviceLink('quotas',ip)}>时间设置<ChevronRight size={16}/></a></div>
+        <p className="hint">{device?.name&&ip+' · '}{device?.mac&&device.mac+' · '}{policy.enabled?'配额已启用':'配额已停用'}</p>
+        {native&&<NativeScope native={native} target={{id:policy.id,client:ip,disabled:conflict}}/>}
+        {conflict&&<p role="alert">设备归属冲突，请先核对 MAC 地址。</p>}
+      </section>
+    })}
+  </div>
 }
 
 function Logs(){
@@ -106,6 +126,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
   const overviewClient=overviewIP || managed[0]?.ip
   const nativeClients=data?.state.native_clients??data?.quota.policies.filter(item=>item.native).flatMap(item=>item.policy.clients)??[]
   const native=nativeClients.includes(actionIP)
+  const nativeLibrary=native||(!actionIP&&managed.length>0&&managed.every(d=>nativeClients.includes(d.ip)))
   const observe=data?.quota.observe_only===true
   const links=observe?allLinks.filter(link=>link.id!=='library'&&link.id!=='tools').map(link=>
     link.id==='quotas'?{...link,name:'网络观察',short:'观察'}:link
@@ -142,7 +163,8 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
           </section>:page==='devices'?<Devices observeOnly={observe} nativeClients={nativeClients} lanAccess={data.state.lan_access===true} devices={data.devices} captured={data.inventory.captured} notify={notify} refresh={reload}/>
           :missing?<div role="alert">此设备已不在网关受管名单中。<a href="#devices">返回设备列表</a></div>
           :page==='quotas'||(observe&&(page==='library'||page==='tools'))?<Quotas nativeClients={nativeClients} key={target} lanAccess={data.state.lan_access===true} devices={data.devices} initialClient={target} notify={notify}/>
-          :page==='library'?<Library native={native} devices={managed} client={actionIP} notify={notify} onChange={reload}/>
+          :page==='library'&&nativeLibrary?<RuleLibrary devices={managed} client={actionIP} quota={data.quota}/>
+          :page==='library'?<Library key={actionIP} devices={managed} client={actionIP} notify={notify} onChange={reload}/>
           :page==='tools'?<div className="stack"><h1>策略与更新</h1><Maintenance native={native} devices={managed} client={actionIP} notify={notify}/></div>
           :data.state.client===overviewClient?<Overview state={data.state} quota={data.quota} devices={managed} gateway={data.inventory.gateway} stamp={data.stamp}/>
           :!error&&<p role="status">正在读取设备概览…</p>}

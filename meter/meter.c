@@ -178,7 +178,9 @@ static int drain(struct backend *b, struct bucket *rows)
 static int receive_batch(int fd, struct bucket *rows, unsigned *used)
 {
     int ok = 1;
-    for (int i = 0; i < 256; i++) {
+    // Drain a generous burst per poll so a backed-up socket queue does not
+    // spill across the next one-second boundary at high packet rates.
+    for (int i = 0; i < 4096; i++) {
         __u8 prefix[MAX_PREFIX];
         struct sockaddr_ll addr = {0};
         socklen_t len = sizeof(addr);
@@ -197,13 +199,10 @@ static int receive_batch(int fd, struct bucket *rows, unsigned *used)
     return ok;
 }
 
-static void emit(const struct bucket *rows, int ok)
+static void emit(const struct bucket *rows, int ok, long long stamp)
 {
     int comma = 0;
-    const time_t stamp = time(NULL);
-    if (stamp == (time_t)-1)
-        fail("read sample timestamp");
-    printf("{\"ok\":%s,\"at\":%lld,\"rows\":[", ok ? "true" : "false", (long long)stamp);
+    printf("{\"ok\":%s,\"at\":%lld,\"rows\":[", ok ? "true" : "false", stamp);
     for (unsigned i = 0; ok && i < 2 * MAX_FLOWS; i++) {
         if (!rows[i].bytes)
             continue;
@@ -279,7 +278,8 @@ int main(int argc, char **argv)
     };
     int ok = 1;
     unsigned used = 0;
-    emit(rows, ok);
+    long long ticks = 0;
+    emit(rows, ok, (long long)wall.tv_sec);
     for (;;) {
         if (poll(fds, 2, -1) < 0) {
             if (errno == EINTR)
@@ -296,13 +296,21 @@ int main(int argc, char **argv)
             uint64_t elapsed;
             if (read(clock, &elapsed, sizeof(elapsed)) != (ssize_t)sizeof(elapsed))
                 fail("read interval clock");
+            if (elapsed > 3600) {
+                errno = EOVERFLOW;
+                fail("read interval clock");
+            }
+            ticks += (long long)elapsed;
             if (use_bpf)
                 ok &= drain(&b, rows);
             struct tpacket_stats stats = {0};
             socklen_t len = sizeof(stats);
             if (getsockopt(fd, SOL_PACKET, PACKET_STATISTICS, &stats, &len))
                 fail("read packet loss counter");
-            emit(rows, ok && elapsed == 1 && !stats.tp_drops);
+            // Stamp the expected wall second from the monotonic tick count.
+            // Emission delay must not turn one interval into a repeated or
+            // skipped timestamp; elapsed > 1 still marks a genuine overrun.
+            emit(rows, ok && elapsed == 1 && !stats.tp_drops, (long long)wall.tv_sec + ticks);
             memset(rows, 0, 2 * MAX_FLOWS * sizeof(*rows));
             used = 0;
             ok = 1;

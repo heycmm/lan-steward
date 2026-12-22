@@ -301,7 +301,7 @@ static void inspect(struct sensor *s, const uint8_t *frame, size_t cap, uint64_t
                 finish(s, e);
             return;
         }
-    } else if (bytes < 1200 || (payload[0] & 0xc0) != 0xc0) {
+    } else if ((payload[0] & 0xc0) != 0xc0) {
         finish(s, e);
         return;
     }

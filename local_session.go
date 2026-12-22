@@ -64,7 +64,8 @@ type burst struct{ total, peak int64 }
 
 type localRun struct {
 	sessionRun
-	apps map[int64]burst
+	apps  map[int64]burst
+	quiet int64
 }
 
 func (r localRun) reset(reason string) localRun {
@@ -107,19 +108,47 @@ func (r localRun) observeWindow(plan localPlan, p quota.Policy, o observed, at i
 		}
 		return r, 0, nil
 	}
+	windowSeconds := r.seconds
 	var hits []int64
 	for id, b := range r.apps {
 		if b.total >= plan.MinBytes && b.peak >= max(int64(sessionMinPeak), p.ThresholdBPS) {
 			hits = append(hits, id)
 		}
 	}
+	r.apps, r.seconds = nil, 0
+	if len(hits) == 0 {
+		// Cache playback produces no packets. Hold quiet windows until the same
+		// app produces another burst, then bridge them as one empty interval
+		// (bounded by the C session engine's maximum interval) instead of
+		// discarding the preceding active window after a single empty window.
+		r.quiet += windowSeconds
+		if r.quiet > sessionMaxWindow {
+			r.sessionRun = r.interrupted("静默超过缓存窗口，已清除候选")
+			r.quiet = 0
+		} else {
+			r.view.Status = "等待同一应用再次命中"
+		}
+		return r, 0, nil
+	}
+	if r.quiet > 0 {
+		r.sessionRun.seconds = r.quiet
+		next, _, err := r.sessionRun.step(nil)
+		if err != nil {
+			return localRun{sessionRun: r.sessionRun.interrupted("会话计算异常，已清除候选")}, 0, err
+		}
+		r.sessionRun.history = &next
+		r.sessionRun.seconds, r.quiet = 0, 0
+	}
+	r.sessionRun.seconds = windowSeconds
 	next, added, err := r.sessionRun.confirmWindow(hits, at)
 	return localRun{sessionRun: next}, added, err
 }
 
 func (r localRun) sample(plan localPlan, item allowance, o observed, at int64, prev activity) (allowance, activity, localRun, error) {
 	p, before := item.Policy, item.State
-	if at > 0 && (at == prev.end || at == before.LastSample) && o.valid {
+	if at > 0 && (at == prev.end || at == before.LastSample) {
+		// A repeated timestamp is a no-op even when the duplicate carries an
+		// error; it must not clear a valid session window.
 		return item, prev, r, nil
 	}
 	if r.view.Since > 0 && (at+28800)/86400 != (r.view.Since+28800)/86400 {

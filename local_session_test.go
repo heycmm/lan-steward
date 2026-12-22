@@ -9,6 +9,36 @@ import (
 	"lansteward/internal/quota"
 )
 
+func TestLocalSessionBridgesCachedPlayback(t *testing.T) {
+	const client = "192.0.2.20"
+	p := quota.Policy{ID: "cache", Enabled: true, Clients: []string{client}, Apps: []string{"Film"},
+		Clock: quota.ClockTraffic, ThresholdBPS: 32768, DailySeconds: 300, SessionSeconds: 30, RestSeconds: 10}
+	if err := quota.Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	plan := localPlan{connectionOnly: true, sessionConfig: sessionConfig{Mode: sessionEnforce, MinBytes: localMinBytes}, window: 5}
+	item := allowance{Policy: p}
+	var live activity
+	var run localRun
+	at := int64(1797000000)
+	for i := int64(0); i <= 25; i++ {
+		bytes := int64(0)
+		if i == 1 || i == 2 || i == 18 || i == 19 {
+			bytes = 200 * 1024
+		}
+		o := observed{valid: true, macs: map[string]string{client: "02:00:00:00:00:20"},
+			payload: map[appKey]counts{{client, "Film"}: {connection: bytes}}}
+		var err error
+		item, live, run, err = run.sample(plan, item, o, at+i, live)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if item.State.Used != 20 || run.view.EstimatedSeconds != 20 || run.view.CandidateSeconds != 0 {
+		t.Fatalf("cached pause was not bridged into confirmed time: %+v %+v", item.State, run.view)
+	}
+}
+
 func TestLocalSessionReplay(t *testing.T) {
 	const client = "192.0.2.20"
 	p := quota.Policy{ID: "offline", Enabled: true, Clients: []string{client}, Apps: []string{"Film", "Radio"},

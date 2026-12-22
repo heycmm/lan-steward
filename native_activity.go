@@ -41,7 +41,11 @@ func nativeSample(item allowance, d usage.Delta, now int64, prev activity) (allo
 		prev.anchor, prev.PendingSeconds = 0, 0
 		prev.LastEstimate, prev.LastEstimateAt = 0, 0
 	}
-	if !sameSession || item.State.LastSample == 0 || item.State.LastSample != now-quota.SampleSeconds {
+	elapsed := now - item.State.LastSample
+	if sameSession && item.State.LastSample > 0 && elapsed == 0 {
+		return item, prev
+	}
+	if !sameSession || item.State.LastSample == 0 || elapsed < 1 || elapsed > quota.MaxSampleAge {
 		prev.anchor, prev.PendingSeconds = 0, 0
 		if valid && !sameSession && item.State.LastSample > 0 {
 			item.State = quota.Restart(p, item.State, now)
@@ -53,10 +57,10 @@ func nativeSample(item allowance, d usage.Delta, now int64, prev activity) (allo
 	item.Policy = measured
 	// Only a comparable video row (including a stable zero delta) can bridge
 	// buffered playback. A missing or reset counter breaks that evidence.
-	if !d.VideoPresent {
+	if elapsed != quota.SampleSeconds || !d.VideoPresent {
 		prev.anchor, prev.PendingSeconds = 0, 0
 	}
-	next, live := samplePolicy(item, o, now, prev)
+	next, live := samplePolicyWindow(item, o, now, elapsed, prev)
 	next.Policy = p
 	if now > prev.end {
 		for i := range live.Apps {

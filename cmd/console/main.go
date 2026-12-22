@@ -41,6 +41,7 @@ func runConsole(ctx context.Context) error {
 		return err
 	}
 	defer ui.transport.CloseIdleConnections()
+	defer ui.ruleTransport.CloseIdleConnections()
 	server := &http.Server{
 		Addr: ":8443", Handler: ui,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},

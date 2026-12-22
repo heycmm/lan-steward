@@ -44,6 +44,7 @@ type usageState struct {
 	items     []allowance
 	heartbeat int64
 	last      int64
+	sampleAt  int64
 	good      bool
 	confirmed bool
 	err       string
@@ -109,7 +110,7 @@ func (s *service) validateLimits(items []allowance, idx *index) error {
 }
 
 func (s *service) initQuotas() error {
-	q := &usageState{activity: make(map[string]activity), mode: "off", flows: make(map[meter.Pair]lease)}
+	q := &usageState{activity: make(map[string]activity), mode: "off", flows: make(map[meter.Pair]lease), refresh: make(chan struct{}, 1)}
 	s.usage = q
 	if s.demo || s.preview {
 		return nil
@@ -218,6 +219,12 @@ func (s *service) reconcile(next []allowance, now int64, save bool) error {
 			slog.Error("quota confirmation failed", "error", err, "pairs", len(pairs))
 			q.err = "内核拦截尚未确认，正在重试"
 			q.confirmed = false
+			if !errors.Is(err, meter.ErrRejected) {
+				// Replace closes the control socket after a transport failure.
+				// Retrying on that closed connection can never succeed; let the
+				// supervisor restart the gateway with enforcement restored.
+				return fmt.Errorf("quota enforcement channel failed: %w", err)
+			}
 			return nil
 		}
 		if q.inspect != nil {
@@ -275,18 +282,33 @@ func (s *service) advance(batch *meter.Sample, now int64) error {
 	defer q.mu.Unlock()
 	next := slices.Clone(q.items)
 	var observedTraffic observed
+	var sampleAt int64
 	missed := q.socket != nil && q.last > 0 && now-q.last > quota.MaxSampleAge
 	if batch != nil {
+		if batch.At > 0 && q.sampleAt > 0 && batch.At < q.sampleAt {
+			// Out-of-order delivery cannot be attributed without risking a
+			// double charge; ignore it instead of manufacturing a gap.
+			q.heartbeat = now
+			return nil
+		}
 		s.mu.Lock()
 		observedTraffic = s.attribute(*batch, now)
 		s.mu.Unlock()
 		q.heartbeat = now
-		if batch.At <= 0 || batch.At < now-2 || batch.At > now+1 || (q.local.connectionOnly && (q.inspect == nil || !q.inspect.ready)) {
+		future := batch.At > now+2
+		if batch.At <= 0 || future || (q.local.connectionOnly && (q.inspect == nil || !q.inspect.ready)) {
 			observedTraffic.valid = false
+		}
+		if batch.At > 0 && !future && batch.At > q.sampleAt {
+			q.sampleAt = batch.At
 		}
 		q.good = observedTraffic.valid
 		if q.good {
 			q.last = batch.At
+		}
+		sampleAt = batch.At
+		if batch.At <= 0 || future {
+			sampleAt = now
 		}
 	}
 	persist := false
@@ -297,10 +319,6 @@ func (s *service) advance(batch *meter.Sample, now int64) error {
 		before := item.State
 		switch {
 		case batch != nil:
-			sampleAt := now
-			if observedTraffic.valid {
-				sampleAt = batch.At
-			}
 			var live activity
 			id := item.Policy.ID
 			if item.Policy.Enabled && q.local.applies(item.Policy) {
@@ -342,7 +360,7 @@ func (s *service) runQuotas(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
-	samples := make(chan meter.Sample, 1)
+	samples := make(chan meter.Sample, 32)
 	if q.socket != nil {
 		defer q.socket.Close()
 		go func() {
@@ -362,10 +380,36 @@ func (s *service) runQuotas(ctx context.Context) error {
 			}
 		}()
 	}
+	take := func(batch meter.Sample, ok bool) error {
+		if !ok {
+			return errors.New("traffic sampler closed or returned invalid metadata")
+		}
+		return s.advance(&batch, time.Now().Unix())
+	}
+	// Consume already-queued intervals before a timer or refresh tick can
+	// synthesize an observation gap. A slow disk or nft update must not turn
+	// valid, queued samples into discarded time.
+	drain := func() (bool, error) {
+		drained := false
+		for {
+			select {
+			case batch, ok := <-samples:
+				if err := take(batch, ok); err != nil {
+					return drained, err
+				}
+				drained = true
+			default:
+				return drained, nil
+			}
+		}
+	}
 	var refresh <-chan time.Time
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
 	for {
+		if _, err := drain(); err != nil {
+			return err
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -375,17 +419,20 @@ func (s *service) runQuotas(ctx context.Context) error {
 			}
 		case <-refresh:
 			refresh = nil
+			if drained, err := drain(); err != nil {
+				return err
+			} else if drained {
+				continue
+			}
 			if err := s.advance(nil, time.Now().Unix()); err != nil {
 				return err
 			}
-		case batch, ok := <-samples:
-			if !ok {
-				return errors.New("traffic sampler closed or returned invalid metadata")
-			}
-			if err := s.advance(&batch, time.Now().Unix()); err != nil {
-				return err
-			}
 		case <-timer.C:
+			if drained, err := drain(); err != nil {
+				return err
+			} else if drained {
+				continue
+			}
 			if err := s.advance(nil, time.Now().Unix()); err != nil {
 				return err
 			}

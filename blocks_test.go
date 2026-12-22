@@ -27,10 +27,13 @@ func TestApplicationBlockLifecycle(t *testing.T) {
 	}
 	idx := build("学习教育", map[string]string{host: app})
 	s := &service{cfg: cfg, index: idx}
-	if s.keepBlock(first, app, "block", "stale") == nil || s.keepBlock("192.0.2.1", app, "block", idx.version) == nil {
-		t.Fatal("accepted a stale request or unmanaged client")
+	if _, err := s.editBlocks(blockChange{Client: first, Version: "stale", Block: []string{app}}); err == nil {
+		t.Fatal("accepted a stale request")
 	}
-	if err := s.keepBlock(first, app, "block", idx.version); err != nil {
+	if _, err := s.editBlocks(blockChange{Client: "192.0.2.1", Version: idx.version, Block: []string{app}}); err == nil {
+		t.Fatal("accepted an unmanaged client")
+	}
+	if _, err := s.editBlocks(blockChange{Client: first, Version: idx.version, Block: []string{app}}); err != nil {
 		t.Fatal(err)
 	}
 	if !s.decide(first, host) || s.decide(second, host) || s.decide(first, "sub."+host) {
@@ -59,7 +62,10 @@ func TestApplicationBlockLifecycle(t *testing.T) {
 	if err := restored.change(scope{first, "学习教育"}, "pause", next.version, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := restored.keepBlock(first, app, "unblock", ""); err != nil {
+	if _, err := restored.editBlocks(blockChange{Client: first, Version: "stale", Unblock: []string{app}}); err == nil {
+		t.Fatal("accepted a stale unblock")
+	}
+	if _, err := restored.editBlocks(blockChange{Client: first, Version: next.version, Unblock: []string{app}}); err != nil {
 		t.Fatal(err)
 	}
 	if !restored.decide(first, host) {
@@ -84,7 +90,7 @@ func TestApplicationBlocksRequireDurableStorageOnlyInServe(t *testing.T) {
 	for _, s := range []*service{{demo: true}, {preview: true}, {}} {
 		s.cfg.Clients, s.index = []string{client}, idx
 		inMemory := s.demo || s.preview
-		if err := s.keepBlock(client, "腾讯视频", "block", idx.version); (err == nil) != inMemory || s.decide(client, "v.qq.com") != inMemory {
+		if _, err := s.editBlocks(blockChange{Client: client, Version: idx.version, Block: []string{"腾讯视频"}}); (err == nil) != inMemory || s.decide(client, "v.qq.com") != inMemory {
 			t.Fatal("failed save changed live DNS policy or simulation tried to persist")
 		}
 	}

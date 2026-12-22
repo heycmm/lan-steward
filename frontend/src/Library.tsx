@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from "react";
-import { Ban, BookOpen, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, FolderOpen, Globe, Layers, Monitor, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
+import { Ban, BookOpen, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, FolderOpen, Globe, Layers, Monitor, RefreshCw, Search, ShieldCheck, Undo2, X } from "lucide-react";
 import { dateTime, fmt, message, post, request, type Device, type Notify } from "./shared";
 import { DeviceTarget,deviceLink } from "./DeviceTarget";
 import "./library.css";
 
-type Props = { devices:Device[]; client:string; notify:Notify; onChange:()=>void };
+type Props = { devices:Device[]; client:string; notify:Notify; onChange:()=>void; };
 type Entry = { name:string; category:string; subcategory:string; id?:number };
 type Group = { name:string; members:string[] };
 type Legacy = { name:string; enabled:boolean; apps:string[]; groups:string[] };
@@ -16,7 +16,8 @@ type State = {
 };
 type Live = { catalog:Catalog; state:State|null };
 type App = Entry & { domains:string[]; blocked:boolean; terms:string };
-type Review = { app:App; state:State };
+type Review = { block:App[]; unblock:App[]; state:State };
+type BlockReceipt = { blocked:string[] };
 type Comparison = {
   name:string; enabled?:boolean; groups:string[]; missingGroups:string[]; categories:string[];
   hit:string[]; missing:string[]; terms:string; coverage:string;
@@ -135,6 +136,30 @@ function CompareRow({item}:{item:Comparison}):JSX.Element {
   </details>;
 }
 
+function sameSelection(names:string[], expected:Set<string>):boolean {
+  return names.length===expected.size && new Set(names).size===expected.size && names.every(name=>expected.has(name));
+}
+
+function matchesReview(live:Live, review:Review, expected:Set<string>):boolean {
+  const state=live.state;
+  return !!state && state.client===review.state.client && state.version===review.state.version &&
+    state.revision===review.state.revision && simulated(state)===simulated(review.state) &&
+    sameSelection(state.blocked,expected) && [...review.block,...review.unblock].every(app=>
+      JSON.stringify(hosts(live.catalog,app.name))===JSON.stringify(app.domains));
+}
+
+function ReviewList({apps,title}:{apps:App[];title:string}):JSX.Element|null {
+  if(!apps.length)return null;
+  return <section className="lsl-diff">
+    <h3>{title} · {fmt(apps.length)} 项</h3>
+    {apps.map(app=><details key={app.name}>
+      <summary><strong>{app.name}</strong><small>{fmt(app.domains.length)} 条域名规则</small><ChevronDown size={15}/></summary>
+      <p>{ruleScope(app.domains)}</p>
+      <ul className="lsl-hosts" aria-label={app.name+"的全部域名规则"} tabIndex={0}>{app.domains.map(d=><li key={d}>{d}</li>)}</ul>
+    </details>)}
+  </section>;
+}
+
 function Confirm({review,busy,error,close,save}:{review:Review;busy:boolean;error:string;close:()=>void;save:()=>void}):JSX.Element {
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
@@ -142,28 +167,29 @@ function Confirm({review,busy,error,close,save}:{review:Review;busy:boolean;erro
     node.showModal();
     return ()=>node.close();
   },[]);
-  const {app,state}=review;
-  const verb=app.blocked?"解除拦截":"拦截";
-  const paused=state.rows?.some(r=>r.category===app.category && r.until>Date.now()/1000);
+  const {block,unblock,state}=review;
+  const paused=state.rows?.some(r=>r.until>Date.now()/1000 && unblock.some(app=>app.category===r.category));
   return <dialog ref={dialog} className="lsl-modal" aria-labelledby="lsl-confirm-title"
     onCancel={e=>{e.preventDefault();if(!busy)close();}}>
-    <div className="lsl-line"><h2 id="lsl-confirm-title">{verb} · {app.name}</h2>
+    <div className="lsl-line"><h2 id="lsl-confirm-title">核对手动拦截</h2>
       <button className="lsl-icon" aria-label="关闭" onClick={close} disabled={busy}><X/></button></div>
     <div className="lsl-impact">
       <strong><Monitor size={18}/>{simulated(state)?"模拟设备":"仅此设备"}　{state.client}</strong>
-      <small>{state.source} · {state.revision?"订阅版本 "+state.revision:"本地规则"}<br/>规则版本 {state.version}</small>
+      <small>{state.source} · {state.revision?"订阅版本 "+state.revision:"本地规则"}</small>
     </div>
-    <p>{app.blocked?"仅移除此应用的拦截，分类暂停和使用配额仍可能限制访问。":blockingScope+"同名应用的规则更新会继续生效。"}</p>
-    {paused && <p className="lsl-warn">此应用所在分类正在暂停中。</p>}
-    <h3>影响范围 · {fmt(app.domains.length)} 条域名规则</h3>
-    <p>{ruleScope(app.domains)}</p>
-    <ul className="lsl-hosts" aria-label="全部域名规则" tabIndex={0}>{app.domains.map(d=><li key={d}>{d}</li>)}</ul>
-    <p>{simulated(state)?"当前为模拟模式，重启后清除。":"确认后保存在网关，重启后仍然有效。"}</p>
+    <div className="lsl-diff-body">
+      <ReviewList apps={block} title="新增拦截"/>
+      <ReviewList apps={unblock} title="解除拦截"/>
+      {!!block.length && <p>{blockingScope}同名应用的规则更新会继续生效。</p>}
+      {!!unblock.length && <p>仅解除手动拦截，分类暂停和使用配额仍可能限制访问。</p>}
+      {paused && <p className="lsl-warn">有待解除的应用所在分类正在暂停中。</p>}
+      <p>{simulated(state)?"当前为模拟模式，重启后清除。":"确认后保存在网关，重启后仍然有效。"}</p>
+    </div>
     {error && <p role="alert">{error}</p>}
     <div className="lsl-actions">
-      <button disabled={busy} onClick={close}>{error?"关闭并刷新":"取消"}</button>
-      <button disabled={busy || !!error || !app.domains.length} className="lsl-primary" onClick={save}>
-        {busy?"正在核对…":"确认"+verb}
+      <button disabled={busy} onClick={close}>{error?"返回核对":"取消"}</button>
+      <button disabled={busy || !!error} className="lsl-primary" onClick={save}>
+        {busy?"正在核对…":"确认保存 "+fmt(block.length+unblock.length)+" 项"}
       </button>
     </div>
   </dialog>;
@@ -179,13 +205,7 @@ export function NativeNotice({devices,client,page}:{devices:Device[];client:stri
   </section>;
 }
 
-export function Library({native,...props}:Props & {native:boolean}):JSX.Element {
-  if(native)return <div className="stack"><h1>应用规则库</h1>
-    <NativeNotice devices={props.devices} client={props.client} page="library"/></div>;
-  return <LocalLibrary {...props}/>;
-}
-
-function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
+export function Library({devices,client,notify,onChange}:Props):JSX.Element {
   const [tab,setTab]=useState<Tab>("可执行");
   const [live,setLive]=useState<Live|null>(null);
   const [archive,setArchive]=useState<Inventory>(empty);
@@ -196,6 +216,8 @@ function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
   const [sub,setSub]=useState("");
   const [page,setPage]=useState(0);
   const [review,setReview]=useState<Review|null>(null);
+  const [pending,setPending]=useState<Set<string>>(()=>new Set());
+  const [onlySelected,setOnlySelected]=useState(false);
   const [busy,setBusy]=useState(false);
   const [saveError,setSaveError]=useState("");
   const generation=useRef(0);
@@ -205,6 +227,8 @@ function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
   async function load():Promise<void> {
     const token=++generation.current;
     setLoading(true);
+    setPending(new Set());
+    setOnlySelected(false);
     setError("");
     const [current,imported]=await Promise.allSettled([readGateway(client),request<Inventory>("/admin/catalog")]);
     if(token!==generation.current)return;
@@ -229,37 +253,62 @@ function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
     return ()=>{++generation.current;};
   },[client]);
 
+  const dirty=pending.size>0;
+  useEffect(()=>{
+    if(!dirty && !busy)return;
+    function guard(event:HashChangeEvent):void {
+      if(!locked.current && window.confirm("手动拦截有未保存的修改，放弃并离开？"))return;
+      event.stopImmediatePropagation();
+      history.replaceState(history.state,"",event.oldURL);
+    }
+    function warn(event:BeforeUnloadEvent):void { event.preventDefault(); }
+    window.addEventListener("hashchange",guard,true);
+    window.addEventListener("beforeunload",warn);
+    return ()=>{
+      window.removeEventListener("hashchange",guard,true);
+      window.removeEventListener("beforeunload",warn);
+    };
+  },[dirty,busy]);
+
   async function save():Promise<void> {
-    if(!review || !review.app.domains.length || review.state.client!==client || locked.current || saveError)return;
-    const {app,state}=review;
+    if(!review || review.state.client!==client || locked.current || saveError)return;
+    const {block,unblock,state}=review;
     const token=generation.current;
     locked.current=true;
     setBusy(true);
-    let sent=false;
     try {
       const before=await readGateway(client);
       if(token!==generation.current)return;
-      if(!before.state || before.state.version!==state.version || before.state.blocked.includes(app.name)!==app.blocked ||
-        before.state.revision!==state.revision || simulated(before.state)!==simulated(state) ||
-        !before.catalog.entries.some(entry=>entry.name===app.name) ||
-        JSON.stringify(hosts(before.catalog,app.name))!==JSON.stringify(app.domains)) {
-        throw new Error("设备状态或域名规则已变更，请重新审阅。");
+      if(!matchesReview(before,review,new Set(state.blocked))) {
+        throw new Error("设备状态或域名规则已变更，请刷新列表后重新选择。");
       }
-      sent=true;
-      await post("/api/block",{client,name:app.name,action:app.blocked?"unblock":"block",version:state.version});
-      const after=await readGateway(client);
+      const expected=new Set(state.blocked);
+      for(const app of block)expected.add(app.name);
+      for(const app of unblock)expected.delete(app.name);
+      let receiptError="";
+      try {
+        const result=await post<BlockReceipt>("/api/blocks/batch",{
+          client,version:state.version,expected:state.blocked,block:block.map(app=>app.name),unblock:unblock.map(app=>app.name)
+        });
+        if(!Array.isArray(result.blocked) || !sameSelection(result.blocked,expected))receiptError="网关回执与预期不一致。";
+      } catch(e) {
+        receiptError=message(e);
+      }
+      // Even a failed POST response may have been committed. Reconcile with
+      // a read before reporting the outcome, without resending the operation.
       if(token!==generation.current)return;
-      if(!after.state || after.state.version!==state.version || after.state.revision!==state.revision ||
-        simulated(after.state)!==simulated(state) || after.state.blocked.includes(app.name)===app.blocked ||
-        JSON.stringify(hosts(after.catalog,app.name))!==JSON.stringify(app.domains)) {
-        throw new Error("未读回预期状态。");
-      }
+      const after=await readGateway(client).catch((e:unknown)=>{
+        throw new Error(receiptError+" 无法读回保存结果，请刷新核对。"+message(e));
+      });
+      if(token!==generation.current)return;
+      if(!matchesReview(after,review,expected))throw new Error(receiptError+" 未读回预期状态，请刷新列表后核对。");
       setLive(after);
       setReview(null);
-      notify((simulated(state)?"模拟 · ":"")+client+" · "+app.name+(app.blocked?" 已解除拦截":" 已拦截"));
+      setPending(new Set());
+      notify(receiptError?receiptError+" 当前回读已符合选择，未重复提交。":(simulated(state)?"模拟 · ":"")+client+" · 已拦截 "+block.length+" 项，解除 "+unblock.length+" 项");
       onChange();
     } catch(e) {
-      if(token===generation.current)setSaveError((sent?"已发出请求，结果尚未确认，请刷新核对。":"")+message(e));
+      if(token===generation.current)setSaveError(message(e));
     } finally {
       locked.current=false;
       if(token===generation.current)setBusy(false);
@@ -276,27 +325,46 @@ function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
   const pool=apps.filter(app=>tab==="可执行"?app.domains.length:tab==="已拦截"?app.blocked:true);
   const categories=matches?["全部匹配","部分匹配","无匹配"]:unique(pool.map(a=>a.category)).sort(humanOrder.compare);
   const children=unique(pool.filter(a=>a.category===category).map(a=>a.subcategory));
-  const q=normalize(term);
-  const shown=pool.filter(app=>(!category || app.category===category) && (!sub || app.subcategory===sub) && app.terms.includes(q));
-  const reports=matches?compared[tab].filter(row=>(!category||row.coverage===category)&&row.terms.includes(q)):[];
+  const keywords=normalize(term).split(/[\s,，、]+/).filter(Boolean);
+  const found=(value:string):boolean=>!term || keywords.some(word=>value.includes(word));
+  const chosen=(app:App):boolean=>app.blocked!==pending.has(app.name);
+  const selectedCount=apps.filter(chosen).length;
+  const changes=apps.filter(app=>pending.has(app.name));
+  const removing=changes.filter(app=>app.blocked).length;
+  const shown=pool.filter(app=>(!category || app.category===category) && (!sub || app.subcategory===sub) && (!onlySelected || chosen(app)) && found(app.terms));
+  const editable=shown.filter(app=>app.domains.length);
+  const checked=editable.filter(chosen).length;
+  const reports=matches?compared[tab].filter(row=>(!category||row.coverage===category)&&found(row.terms)):[];
   const total=matches?reports.length:shown.length;
   const pages=Math.max(1,Math.ceil(total/pageSize));
   const selected=Math.min(page,pages-1);
   const start=selected*pageSize;
   const state=live?.state?.client===client?live.state:null;
-  const reset=():void=>{setTerm("");setCategory("");setSub("");setPage(0);};
+  const reset=():void=>{setTerm("");setCategory("");setSub("");setPage(0);setOnlySelected(false);};
   function turn(value:number):void {
     setPage(value);
     toolbar.current?.scrollIntoView({block:"start"});
   }
-  function open(app:App):void {
-    if(!state || !app.domains.length || loading || busy || state.client!==client)return;
-    setSaveError("");setReview({state,app});
+  function open(items:App[]):void {
+    if(!state || loading || busy || !items.length || items.some(item=>!item.domains.length))return;
+    setSaveError("");
+    setReview({state,block:items.filter(item=>!item.blocked),unblock:items.filter(item=>item.blocked)});
+  }
+  function selectApps(items:App[]):void {
+    const toggled=new Set(pending);
+    for(const item of items){
+      if(pending.has(item.name))toggled.delete(item.name);
+      else toggled.add(item.name);
+    }
+    setPending(toggled);
+  }
+  function refresh():void {
+    if(!dirty || window.confirm("刷新会放弃未保存的修改，是否继续？"))void load();
   }
   return <section className="lsl">
     <div className="lsl-line lsl-title">
       <div><h1>应用规则库</h1><p>按设备管理应用拦截，爱快应用标签仅供比对。</p></div>
-      <button disabled={loading || busy} onClick={()=>void load()}><RefreshCw size={16}/>{loading?"读取中":"刷新"}</button>
+      <button disabled={loading || busy} onClick={refresh}><RefreshCw size={16}/>{loading?"读取中":"刷新"}</button>
     </div>
     {error && <p role="alert">{error}</p>}
     {state?.warning && <p className="lsl-warn">{state.warning}</p>}
@@ -312,8 +380,10 @@ function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
       </div>
       <div className="lsl-controls" ref={toolbar}>
         <label className="lsl-query"><Search size={18}/><input type="search" autoComplete="off" aria-label="搜索应用规则" value={term}
-          placeholder={matches?"搜索名称、协议组或成员":"搜索应用、分类、域名或 AppID"}
-          onChange={e=>{setTerm(e.target.value);setPage(0);}}/></label>
+          placeholder={matches?"搜索名称、协议组或成员":"应用、分类、域名或 AppID"}
+          onChange={e=>{setTerm(e.target.value);setPage(0);}}/>
+          {term && <button type="button" aria-label="清除搜索" onClick={()=>{setTerm("");setPage(0);}}><X size={16}/></button>}
+        </label>
         <select aria-label={matches?"匹配状态":"应用分类"} value={category} onChange={e=>{setCategory(e.target.value);setSub("");setPage(0);}}>
           <option value="">{matches?"全部状态":"全部分类"}</option>
           {categories.map(c=><option key={c}>{c}</option>)}
@@ -323,6 +393,18 @@ function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
           {children.map(c=><option key={c}>{c}</option>)}
         </select>}
       </div>
+      {state && !matches && !loading && <div className="lsl-batch">
+        <div className="lsl-batch-line">
+          <span>勾选拦截，取消勾选解除</span>
+          <button aria-pressed={onlySelected} onClick={()=>{setOnlySelected(!onlySelected);setPage(0);}}>仅看勾选 {fmt(selectedCount)}</button>
+        </div>
+        <div className="lsl-batch-line">
+          <span>结果已选 {checked} / {editable.length}</span>
+          <button disabled={busy || checked===editable.length} onClick={()=>selectApps(editable.filter(app=>!chosen(app)))}>全选结果</button>
+          <button disabled={busy || checked===0} onClick={()=>selectApps(editable.filter(chosen))}>取消勾选结果</button>
+        </div>
+        <small>批量操作覆盖筛选结果的所有页。{keywords.length>1?"匹配任一关键词。":"多个关键词用空格分隔。"}</small>
+      </div>}
       {matches && <p className="lsl-hint"><BookOpen size={16}/>
         <span>{archive.captured>0?(live?.catalog.ikuai?"爱快采集于 ":"导入于 ")+dateTime(archive.captured)+" · ":""}只读比对。仅统计同名应用的 DNS 覆盖，原规则的启用状态、设备与时段不会自动生效。</span></p>}
       {!matches && tab==="全部目录" && <p className="lsl-hint"><Globe size={16}/>网关与爱快目录按名称合并。仅有标签的应用需要补充域名后才能拦截。</p>}
@@ -330,24 +412,29 @@ function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
       {loading ? <div className="lsl-empty" role="status">正在读取网关和应用目录…</div>
         : !live && matches ? <div className="lsl-empty"><CircleAlert/><strong>网关不可用，无法核对域名覆盖。</strong></div>
         : !total ? <div className="lsl-empty"><FolderOpen size={28}/>
-          <strong>{term || category?"未找到匹配项":tab==="已拦截"?(state?"当前设备没有应用拦截":"尚未选择设备"):matches?"未导入"+tab:"暂无可用应用"}</strong>
-          {(term || category) && <button onClick={reset}>清除筛选</button>}</div>
+          <strong>{term || category || onlySelected?"未找到匹配项":tab==="已拦截"?(state?"当前设备没有应用拦截":"尚未选择设备"):matches?"未导入"+tab:"暂无可用应用"}</strong>
+          {(term || category || onlySelected) && <button onClick={reset}>清除筛选</button>}</div>
         : matches ? reports.slice(start,start+pageSize).map((r,i)=><CompareRow key={tab+r.name+i} item={r}/>)
         : <div className="lsl-list">
           <div className="lsl-grid lsl-labels"><span>应用</span><span>分类</span><span>域名规则</span><span>设备操作</span></div>
-          {shown.slice(start,start+pageSize).map(app=><div key={app.name} className="lsl-grid lsl-row">
-            <span className="lsl-item"><span className={'lsl-mark'+(app.blocked?' is-blocked':!app.domains.length?' is-label':'')}>
+          {shown.slice(start,start+pageSize).map(app=><div key={app.name} className={"lsl-grid lsl-row"+(pending.has(app.name)?" lsl-staged":"")}>
+            <label className="lsl-item">
+              {state && app.domains.length>0 && <input type="checkbox" aria-label={"拦截 "+app.name}
+                checked={chosen(app)} disabled={busy} onChange={()=>selectApps([app])}/>}
+              <span className={'lsl-mark'+(app.blocked?' is-blocked':!app.domains.length?' is-label':'')}>
               {app.blocked?<Ban/>:app.domains.length?<ShieldCheck/>:<Layers/>}</span>
               <span><strong>{app.name}</strong>{app.id!=null && <small>AppID {app.id}</small>}
               {app.blocked && <small className="lsl-warn">已拦截</small>}</span>
-            </span>
+            </label>
             <span className="lsl-type">{app.category}{app.subcategory && <small>{app.subcategory}</small>}</span>
             <span className="lsl-dns">{app.domains.length ?
               <details><summary>{fmt(app.domains.length)} 条规则<ChevronDown size={14}/></summary>
                 {app.domains.some(host=>host.startsWith("~"))&&<small>{ruleScope(app.domains)}</small>}
                 <ul>{app.domains.map(host=><li key={host}>{host}</li>)}</ul></details>:<small>仅目录标签</small>}</span>
             <div className="lsl-row-action">{app.domains.length?
-              <button disabled={!state || busy} onClick={()=>open(app)} aria-label={(app.blocked?"解除拦截 ":"拦截 ")+app.name}>
+              pending.has(app.name)?<button className="lsl-revert" disabled={busy} onClick={()=>selectApps([app])}
+                aria-label={"撤销对"+app.name+"的修改"}><Undo2 size={15}/>{app.blocked?"待解除":"待拦截"}</button>:
+              <button disabled={!state || busy} onClick={()=>dirty?selectApps([app]):open([app])} aria-label={(app.blocked?"解除拦截 ":"拦截 ")+app.name}>
                 {app.blocked?<CircleCheck size={15}/>:<Ban size={15}/>}{app.blocked?"解除拦截":"拦截"}</button>
               :<small>暂无映射</small>}</div>
           </div>)}
@@ -363,7 +450,12 @@ function LocalLibrary({devices,client,notify,onChange}:Props):JSX.Element {
         </div>
       </div>}
     </div>
+    {dirty && state && <div className="lsl-pending">
+      <span role="status">待拦截 {changes.length-removing} · 待解除 {removing}</span>
+      <button disabled={busy} onClick={()=>setPending(new Set())}>还原</button>
+      <button disabled={busy} className="lsl-primary" onClick={()=>open(changes)}>核对修改</button>
+    </div>}
     {review && review.state.client===client && <Confirm review={review} busy={busy} error={saveError}
-      close={()=>{setReview(null);if(saveError)void load();}} save={()=>void save()}/>}
+      close={()=>setReview(null)} save={()=>void save()}/>}
   </section>;
 }

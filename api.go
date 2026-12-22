@@ -41,7 +41,6 @@ type status struct {
 }
 
 type input struct {
-	Name     string `json:"name"`
 	Version  string `json:"version"`
 	Client   string `json:"client"`
 	Category string `json:"category"`
@@ -85,6 +84,9 @@ func (s *service) handler() http.Handler {
 			Templates *templateSnapshot   `json:"ikuai,omitempty"`
 		}{idx.version, idx.data.Entries, idx.domains, idx.data.Templates})
 	})
+	mux.HandleFunc("POST /api/blocks/batch", s.batchBlocks)
+	mux.HandleFunc("GET /api/rule-scope/{id}", s.ruleScope)
+	mux.HandleFunc("POST /api/rule-scope/{id}", s.ruleScope)
 	mux.HandleFunc("GET /api/quotas", s.quotasHTTP)
 	mux.HandleFunc("POST /api/quotas/{action}", s.quotasHTTP)
 	mux.HandleFunc("GET /api/updates", func(w http.ResponseWriter, r *http.Request) { send(w, s.updates()) })
@@ -149,12 +151,6 @@ func (s *service) mutate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.PathValue("method") {
-	case "block":
-		if err := s.keepBlock(body.Client, body.Name, body.Action, body.Version); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-		send(w, struct{}{})
 	case "policy":
 		if err := s.change(scope{body.Client, body.Category}, body.Action, body.Version, time.Now()); err != nil {
 			http.Error(w, err.Error(), 400)

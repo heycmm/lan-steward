@@ -147,7 +147,9 @@ aside{display:grid;gap:20px;min-width:0}.review{background:linear-gradient(145de
 #quota-form legend{padding:0;font-weight:600}
 #quota-form fieldset p{margin-top:4px}
 #quota-search{display:block;width:100%;margin-top:6px}
-#quota-selected{max-height:4.8em;overflow:auto}
+.quota-tools{display:flex;align-items:center;gap:8px;margin-top:8px}
+.quota-tools button{font-size:14px}
+.quota-tools label{cursor:pointer;margin-right:auto}
 .quota-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:6px;margin-top:8px;max-height:160px;overflow:auto;padding:3px}
 .quota-picker label,#quota-enabled{cursor:pointer}
 .quota-picker label,#quota-form .toggle{display:flex;align-items:center;gap:7px;color:var(--ink)}
@@ -170,6 +172,9 @@ aside{display:grid;gap:20px;min-width:0}.review{background:linear-gradient(145de
 @media(max-width:640px){
   .quota-health{padding:16px}
   #quota-editor{padding:16px 12px}
+  .quota-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .quota-tools button{min-height:44px;padding:6px}
+  #quota-apps{grid-template-columns:repeat(2,minmax(0,1fr));max-height:196px}
   #quota-form .quota-inputs{grid-auto-flow:row;gap:8px}
   .quota-inputs input,.quota-inputs select,#quota-search{font-size:16px}
   .quota-actions>div{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}

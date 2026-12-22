@@ -256,16 +256,27 @@ function inspectBlock(app) {
     byId("block-receipt").textContent="";
     const panel=byId("library").querySelector(".list");
     panel.inert=true;
+    let receiptError="";
     try {
-      await submit("block",{client,name:app.name,action:remove ? "unblock" : "block",version:catalog.version});
+      const expected=new Set(state.blocked);
+      if (remove) expected.delete(app.name);
+      else expected.add(app.name);
+      const result=await submit("blocks/batch",{version:catalog.version,expected:state.blocked,
+        block:remove?[]:[app.name],unblock:remove?[app.name]:[]});
+      if (!Array.isArray(result.blocked) || result.blocked.length!==expected.size ||
+          !result.blocked.every(name=>expected.has(name))) receiptError="网关回执与预期不一致。";
+    } catch(error) {
+      // The write may still have committed after a lost response; reconcile by reading.
+      receiptError=error instanceof Error ? error.message : "操作结果尚未确认";
     } finally {
       panel.inert=false;
     }
     if (token!==revision || byId("library").hidden) return;
     await loadDirectory(client);
     if (client!==state.client || byId("library").hidden) return;
-    if (state.blocked.includes(app.name)===remove) throw new Error("未读到预期的拦截状态，请刷新目录核对");
-    byId("block-receipt").textContent=(simulated()?"模拟 · ":"")+client+" · "+app.name+(remove?" 已解除拦截":" 已拦截");
+    if (state.blocked.includes(app.name)===remove) throw new Error((receiptError?receiptError+" ":"")+"未读到预期的拦截状态，请刷新目录核对");
+    byId("block-receipt").textContent=(simulated()?"模拟 · ":"")+client+" · "+app.name+(remove?" 已解除拦截":" 已拦截")+
+      (receiptError?" · 当时未收到确认，回读已一致":"");
   });
   byId("confirm").showModal();
 }
@@ -756,7 +767,8 @@ byId("updates").onclick=()=>{
   else execute(openUpdates);
 };
 /** @typedef {{id:string,clients:string[],apps:string[],daily_seconds:number,session_seconds:number,rest_seconds:number,clock:"elapsed"|"traffic",threshold_bps:number,enabled:boolean,video_app?:string,video_gap_seconds?:number}} QuotaPolicy */
-/** @typedef {{policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:{rule_id:number},conflict:boolean}} Quota */
+/** @typedef {{rule_id:number,confirmed:boolean,protocols:string[],groups:string[],group_details?:{name:string,members:string[]}[]}} NativeScope */
+/** @typedef {{policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:NativeScope,conflict:boolean}} Quota */
 /** @typedef {{mode:"gateway"|"preview",meter:"ebpf"|"packet"|"off",observe_only?:boolean,standby?:boolean,inspection?:{enabled:boolean,ready:boolean,identified:number,tracked:number},server_time:number,healthy:boolean,last_sample:number,error:string,clients:string[],apps:string[],policies:Quota[]}} QuotaPlan */
 /** @type {QuotaPlan} */
 let quotaPlan;
@@ -827,6 +839,18 @@ function tickQuota(card,item) {
   field("status").classList.toggle("warning",!!reason);
 }
 
+/** @param {Quota} item @returns {string[]} */
+function quotaScope(item) {
+  const {native}=item;
+  if (!native) return item.policy.apps;
+  if (!native.confirmed) return ["爱快规则范围尚未核实"];
+  const members=new Map(native.group_details?.map(group=>[group.name,group.members]));
+  const groups=(native.groups||[...members.keys()]).map(name=>"协议组「"+name+"」："+(members.get(name)?.join("、")||"成员未返回"));
+  const scope=[...(native.protocols||[]),...groups];
+  return scope.length ? scope : ["爱快未返回协议范围"];
+}
+const nativeScopeNote="如需调整设备或协议，请登录管理后台编辑爱快规则。";
+
 /** @param {Quota} item */
 function quotaCard(item) {
   const {policy:p,state:s}=item;
@@ -835,7 +859,12 @@ function quotaCard(item) {
   const field=name=>card.querySelector('[data-field="'+name+'"]');
   const action=name=>card.querySelector('[data-action="'+name+'"]');
   card.querySelector("h2").textContent=p.clients.join(" · ");
-  field("apps").textContent=p.apps.join("、");
+  field("apps").textContent=quotaScope(item).join("、");
+  if (item.native) {
+    field("scope-note").textContent="爱快规则 #"+item.native.rule_id+" · "+nativeScopeNote;
+    action("delete").hidden=true;
+    action("edit").textContent="编辑时长";
+  }
   field("daily").textContent=duration(s.used)+(p.daily_seconds ? " / "+duration(p.daily_seconds) : " · 未设每日上限");
   const [day,session]=card.querySelectorAll("progress");
   day.hidden=!p.daily_seconds;
@@ -851,9 +880,9 @@ function quotaCard(item) {
   action("rest").hidden=!!quotaPlan.observe_only;
   action("rest").textContent=onBreak?"结束休息":"提前休息";
   action("rest").disabled=!p.enabled || !p.rest_seconds || !!item.reason&&!onBreak;
-  action("rest").onclick=()=>confirmQuota(onBreak?"resume":"rest",p);
-  action("delete").onclick=()=>confirmQuota("delete",p);
-  action("edit").onclick=()=>editQuota(p);
+  action("rest").onclick=()=>confirmQuota(onBreak?"resume":"rest",item);
+  action("delete").onclick=()=>confirmQuota("delete",item);
+  action("edit").onclick=()=>editQuota(item);
   action("toggle").textContent=p.enabled?"停用":"启用";
   action("toggle").onclick=()=>mutateQuota("save",{...p,enabled:!p.enabled});
   tickQuota(card,item);
@@ -863,7 +892,10 @@ function quotaCard(item) {
 /** @param {QuotaPlan} data */
 function showQuotas(data) {
   quotaReadAt=performance.now();
-  quotaPlan={...data,policies:data.policies||[]};
+  const policies=data.policies||[];
+  const bound=new Set(policies.flatMap(item=>item.native?item.policy.clients:[]));
+  const clients=(data.clients||[]).filter(client=>!bound.has(client));
+  quotaPlan={...data,policies,clients};
   const preview=data.mode==="preview";
   const observe=!!data.observe_only;
   byId("mode").textContent=data.standby?"网关待命":observe?"仅观察":preview?"配额预览":"旁路模式";
@@ -871,7 +903,7 @@ function showQuotas(data) {
   byId("quota-title").textContent=byId("quotas").textContent=observe?"网络观察":"使用配额";
   byId("quota-description").textContent=observe?"按设备和应用记录今日网络活跃时间。":"同一条配额中的应用共享每日总额和分段休息。";
   byId("new-quota").textContent=observe?"新增观察":"新增配额";
-  byId("new-quota").hidden=!!data.standby;
+  byId("new-quota").hidden=!!data.standby || (bound.size>0 && !clients.length);
   const meter={ebpf:"eBPF",packet:"数据包采样",off:"采样已关闭"}[data.meter];
   const ready=!preview && data.meter!=="off" && data.healthy;
   byId("quota-meter").textContent=preview?"内存预览":data.meter==="off"?meter:meter+(ready?" · 采样正常":" · 采样异常");
@@ -892,8 +924,8 @@ function showQuotas(data) {
   const empty=observe?"还没有观察项。选择设备和应用开始观察。":"还没有使用配额。选择设备和应用，设置每日总额或分段休息。";
   list.replaceChildren(...(cards.length?cards:data.standby?[]:[label("p",empty)]));
   if (position>=0 && focus.dataset.action) cards[position]?.querySelector('[data-action="'+focus.dataset.action+'"]')?.focus({preventScroll:true});
-  byId("new-quota").disabled=!data.clients?.length || !data.apps?.length;
-  if (!data.standby && byId("new-quota").disabled) byId("quota-warning").textContent+=" 请先配置受管设备和可识别应用。";
+  byId("new-quota").disabled=!clients.length || !data.apps?.length;
+  if (!byId("new-quota").hidden && byId("new-quota").disabled) byId("quota-warning").textContent+=" 请先配置受管设备和可识别应用。";
 }
 
 /** @param {string} id */
@@ -910,16 +942,49 @@ function quotaChoices(id,values,selected) {
     return choice;
   }));
 }
+const quotaApps=byId("quota-apps");
+const quotaUndo=byId("quota-undo");
 function searchQuotaApps() {
-  const term=byId("quota-search").value.trim().toLowerCase();
-  let count=0;
-  for (const choice of byId("quota-apps").children) {
-    choice.hidden=!choice.textContent.toLowerCase().includes(term);
-    if (!choice.hidden) count++;
+  const search=byId("quota-search").value;
+  const terms=search.normalize("NFKC").toLowerCase().split(/[\s,、;]+/).filter(Boolean);
+  const only=byId("quota-only").checked;
+  let shown=0, checked=0, total=0;
+  for (const choice of quotaApps.children) {
+    const input=choice.firstElementChild;
+    const name=input.value.normalize("NFKC").toLowerCase();
+    choice.hidden=(only && !input.checked) || (search.length>0 && !terms.some(term=>name.includes(term)));
+    if (input.checked) total++;
+    if (choice.hidden) continue;
+    shown++;
+    if (input.checked) checked++;
   }
-  byId("quota-empty").hidden=count>0;
-  const apps=checkedValues("quota-apps");
-  byId("quota-selected").textContent=apps.length?"已选 "+apps.length+" 项 · "+apps.join("、"):"可多选，搜索时保留已选应用。";
+  byId("quota-all").disabled=shown===checked;
+  byId("quota-none").disabled=!checked;
+  byId("quota-empty").hidden=shown>0;
+  byId("quota-empty").textContent=only?"没有匹配的已选应用，可关闭「只看已选」。":"没有匹配的应用。";
+  byId("quota-selected").textContent="当前结果 "+shown+" 项，已选 "+checked+" 项 · 共选 "+total+" 项";
+}
+function resetQuotaSearch() {
+  quotaApps.scrollTop=0;
+  searchQuotaApps();
+}
+/** @param {HTMLInputElement[]} changed */
+function recordQuotaChange(changed) {
+  if (!changed.length) return;
+  quotaUndo.disabled=false;
+  quotaUndo.onclick=()=>{
+    for (const input of changed) input.checked=!input.checked;
+    quotaUndo.disabled=true;
+    quotaUndo.onclick=null;
+    searchQuotaApps();
+  };
+  searchQuotaApps();
+}
+/** @param {string} selector */
+function flipQuotaResults(selector) {
+  const changed=[...quotaApps.querySelectorAll("label:not([hidden]) input"+selector)];
+  for (const input of changed) input.checked=!input.checked;
+  recordQuotaChange(changed);
 }
 function quotaLimits() {
   const session=byId("quota-session").valueAsNumber>0;
@@ -936,16 +1001,22 @@ function quotaLimits() {
 }
 byId("quota-session").oninput=quotaLimits;
 byId("quota-clock").onchange=quotaLimits;
-byId("quota-search").oninput=searchQuotaApps;
+byId("quota-search").oninput=resetQuotaSearch;
 byId("quota-search").onkeydown=event=>{if (event.key==="Enter") event.preventDefault();};
-byId("quota-apps").onchange=searchQuotaApps;
+byId("quota-only").onchange=resetQuotaSearch;
+byId("quota-all").onclick=()=>flipQuotaResults(":not(:checked)");
+byId("quota-none").onclick=()=>flipQuotaResults(":checked");
+quotaApps.onchange=event=>recordQuotaChange([event.target]);
 byId("cancel-quota").onclick=()=>quotaDialog.close();
 
-/** @param {QuotaPolicy|null} policy */
-function editQuota(policy) {
+/** @param {Quota|null} item */
+function editQuota(item) {
+  const policy=item?.policy;
   const observe=!!quotaPlan.observe_only;
   const preferred=quotaPlan.clients.includes(state?.client) ? state.client : quotaPlan.clients[0];
   quotaForm.reset();
+  quotaUndo.disabled=true;
+  quotaUndo.onclick=null;
   quotaForm.dataset.policy=policy?.id || "";
   byId("quota-heading").textContent=(policy?"编辑":"新增")+(observe?"观察":"配额");
   byId("quota-app-label").textContent=observe?"观察应用":"受限应用";
@@ -953,8 +1024,16 @@ function editQuota(policy) {
   byId("save-quota").textContent=observe?"保存观察":"保存配额";
   byId("quota-form-error").textContent="";
   byId("quota-editor-note").textContent=meterNote();
-  quotaChoices("quota-clients",quotaPlan.clients,policy?.clients || [preferred]);
-  quotaChoices("quota-apps",quotaPlan.apps,policy?.apps || []);
+  const native=!!item?.native;
+  byId("quota-clients").closest("fieldset").hidden=native;
+  quotaApps.closest("fieldset").hidden=native;
+  byId("quota-native").hidden=!native;
+  byId("quota-native").textContent=native ? policy.clients.join(" · ")+" · "+quotaScope(item).join("、")+"。"+nativeScopeNote : "";
+  if (!native) {
+    quotaChoices("quota-clients",quotaPlan.clients,policy?.clients || [preferred]);
+    quotaChoices("quota-apps",quotaPlan.apps,policy?.apps || []);
+    resetQuotaSearch();
+  }
   byId("quota-rest").disabled=false;
   byId("quota-rest").dataset.previous="";
   if (policy) {
@@ -977,21 +1056,22 @@ function editQuota(policy) {
     byId("quota-clock").value="traffic";
   }
   quotaLimits();
-  searchQuotaApps();
   quotaDialog.showModal();
   quotaDialog.scrollTop=0;
 }
 byId("new-quota").onclick=()=>editQuota(null);
 quotaForm.onsubmit=event=>{
   event.preventDefault();
+  const id=quotaForm.dataset.policy;
+  const item=quotaPlan.policies.find(entry=>entry.policy.id===id);
+  const saved=item?.policy;
   const input={
-    id:quotaForm.dataset.policy, clients:checkedValues("quota-clients"), apps:checkedValues("quota-apps"),
+    id, clients:item?.native?saved.clients:checkedValues("quota-clients"), apps:item?.native?saved.apps:checkedValues("quota-apps"),
     daily_seconds:byId("quota-daily").valueAsNumber*60, session_seconds:byId("quota-session").valueAsNumber*60,
     rest_seconds:byId("quota-rest").valueAsNumber*60, clock:byId("quota-clock").value,
     threshold_bps:byId("quota-threshold").valueAsNumber, enabled:byId("quota-enabled").checked
   };
   const error=byId("quota-form-error");
-  const saved=quotaPlan.policies.find(item=>item.policy.id===input.id)?.policy;
   if (saved?.video_app) {
     if(input.clock!=="traffic" || !input.apps.includes(saved.video_app)){
       error.textContent="请在家长端关闭连续观看估算后，再调整该应用或切换计时方式。";
@@ -1011,15 +1091,16 @@ quotaForm.onsubmit=event=>{
     mutateQuota("save",input);
   }
 };
-/** @param {"rest"|"resume"|"delete"} action @param {QuotaPolicy} policy */
-function confirmQuota(action,policy) {
+/** @param {"rest"|"resume"|"delete"} action @param {Quota} item */
+function confirmQuota(action,item) {
+  const {policy}=item;
   const rest=action==="rest";
   const resume=action==="resume";
   const until=quotaPlan.policies.find(item=>item.policy.id===policy.id)?.state.rest_until;
   const verb=resume?"结束休息":rest?"提前休息":quotaPlan.observe_only?"删除观察项":"删除配额";
   byId("question").textContent=resume?"现在结束本次休息？":rest?"现在开始休息？":quotaPlan.observe_only?"删除这条观察项？":"删除这条配额？";
   byId("impact").textContent=policy.clients.join(" · ");
-  byId("affected").replaceChildren(...policy.apps.map(name=>label("span",name)));
+  byId("affected").replaceChildren(...quotaScope(item).map(name=>label("span",name)));
   byId("policy-note").hidden=false;
   byId("policy-note").textContent=(resume?"保留今日已用时长和其他限制，下一段从匹配流量达标时开始。":rest?"所选应用将提前休息 "+policy.rest_seconds/60+" 分钟，保留今日已用时长。":"将移除此配额和对应计时记录，其他拦截策略保留。")+(quotaPlan.mode==="preview"?" 此次操作仅在内存中演示。":"");
   if (quotaPlan.observe_only) byId("policy-note").textContent="将删除该观察项和对应的活跃时间记录。";

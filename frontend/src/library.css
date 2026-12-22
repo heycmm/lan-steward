@@ -172,3 +172,45 @@
   .lsl-tabs button {flex-direction:column;gap:1px}
   .lsl-title button svg {display:none}
 }
+.lsl .lsl-query button {min-width:34px;min-height:34px;padding:0;border:0;background:transparent;color:var(--muted)}
+.lsl-batch {padding:0 var(--lsl-pad) 13px;display:grid;gap:6px}
+.lsl-batch-line,.lsl-pending {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.lsl-batch-line>span,.lsl-pending>span {flex:1}
+.lsl-batch button,.lsl-pending button {padding:7px 12px;font-size:13px}
+.lsl-batch-line:first-child>span {font-weight:600}
+.lsl-batch-line+.lsl-batch-line>span {color:var(--muted);font-size:13px}
+.lsl-batch button[aria-pressed=true],.lsl .lsl-revert {background:var(--lsl-wash);color:var(--lsl-blue);border-color:transparent}
+.lsl-row label:has(input) {cursor:pointer;min-height:42px}
+.lsl-row input[type=checkbox] {width:19px;height:19px;flex:none;accent-color:var(--lsl-blue);cursor:pointer}
+.lsl-grid.lsl-staged {background:var(--lsl-wash);box-shadow:inset 3px 0 var(--lsl-blue)}
+.lsl-pending {
+  position:sticky;bottom:12px;z-index:4;
+  padding:10px var(--lsl-pad);margin-top:12px;
+  background:var(--panel);border:1px solid var(--border);border-radius:14px;
+  box-shadow:0 -5px 24px rgb(10 36 82/.10);font-weight:600
+}
+.lsl-modal[open]>.lsl-diff-body {display:grid;gap:14px;overflow:auto;flex-shrink:1;min-height:100px;overscroll-behavior:contain}
+.lsl-diff summary {min-height:44px;border-bottom:1px solid var(--border);gap:8px}
+.lsl-diff summary strong {flex:1;font-size:14px}
+.lsl-diff summary small {flex:none}
+.lsl-diff details[open] p {margin:8px 0}
+.lsl-diff .lsl-hosts {margin-bottom:8px}
+@media(max-width:840px) {
+  .lsl-pending {bottom:calc(76px + env(safe-area-inset-bottom));font-size:13px}
+}
+@media(max-width:760px) {
+  .lsl .lsl-row .lsl-mark {display:none}
+  .lsl .lsl-row .lsl-type,.lsl .lsl-row .lsl-dns {margin-left:0}
+  .lsl-row:has(input) .lsl-type,.lsl-row:has(input) .lsl-dns {padding-left:30px}
+  .lsl-batch button,.lsl-pending button {padding-inline:9px;min-height:44px}
+  .lsl-pager {scroll-margin-bottom:160px}
+}
+@media(max-width:465px) {
+  .lsl-batch-line {gap:5px}
+  .lsl-batch-line>span,.lsl-pending>span {font-size:13px}
+  .lsl-batch-line+.lsl-batch-line>span {flex-basis:100%}
+  .lsl-batch-line+.lsl-batch-line button {flex:1}
+  .lsl-pending {gap:5px;padding:8px}
+  .lsl-pending button {padding-inline:8px}
+  .lsl .lsl-actions button {font-size:13px;padding-inline:8px}
+}

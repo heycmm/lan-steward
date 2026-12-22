@@ -111,7 +111,7 @@ export function Overview({state:st,quota:q,devices,gateway,stamp}:{state:State;q
     </section>}
     {native?<section className="panel lsq">
       <div className="between"><h2>爱快应用策略</h2><a href={deviceLink('quotas',st.client)}>编辑时间<ChevronRight size={15}/></a></div>
-      {rule?<NativeScope native={rule}/>:<p>正在核对爱快规则。</p>}
+      {rule&&bound?<NativeScope native={rule} target={{id:bound.policy.id,client:st.client,disabled:bound.conflict}}/>:<p>正在核对爱快规则。</p>}
       {bound&&<SessionReport item={bound} plan={q} now={q.server_time}/>}
     </section>:<section className="panel traffic">
       <div className="between"><h2>今日 DNS 活动</h2>{!observe&&<a href={deviceLink('tools',st.client)}>查看策略<ChevronRight size={15}/></a>}</div>
