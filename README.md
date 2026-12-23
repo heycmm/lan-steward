@@ -16,6 +16,7 @@
 | 用手机登录管理页，或接入一个 VPN 终端 | [管理页](docs/standalone.md#局域网管理页) · [VPN 终端](docs/standalone.md#一个-vpn-终端) |
 | 使用在线订阅、爱快联动或部署包 | [常规 Docker 部署](docs/docker.md) · [规则来源与更新](docs/rules.md) |
 | 只部署 DNS 与基础转发 | [专用 Linux 主机与 systemd](docs/systemd.md) |
+| 安装或构建 Android 控制台 App | [LAN Steward Android 与应用内更新](android/companion/README.md) |
 | 从源码构建与测试 | [开发与验证](docs/development.md) |
 
 ## 本地演示

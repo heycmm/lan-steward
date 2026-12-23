@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LAN Steward</string>
+    <string name="loading">正在连接家庭控制台…</string>
+    <string name="slow_loading">加载时间较长。请检查家庭 Wi-Fi 或 VPN，恢复网络后可重新连接。</string>
+    <string name="timeout_title">连接超时</string>
+    <string name="timeout_hint">一分钟内没有收到控制台响应，请检查家庭网络和 NAS 服务。</string>
+    <string name="retry">重新连接</string>
+    <string name="connection_failed">无法连接家庭网络</string>
+    <string name="connection_hint">请连接家庭 Wi-Fi 或家庭 VPN，返回应用后会自动重试。</string>
+    <string name="unreachable_title">控制台连接中断</string>
+    <string name="unreachable_hint">请确认手机已接入家庭网络，NAS 控制台已启动且服务端口可访问。返回应用后会自动重试。</string>
+    <string name="certificate_failed">连接与内网地址不匹配</string>
+    <string name="certificate_hint">请检查控制台地址和端口。应用只支持指定的内网 HTTP 服务。</string>
+    <string name="server_failed">控制台暂时不可用</string>
+    <string name="server_hint">NAS 返回 HTTP %1$d，请检查控制台服务。</string>
+    <string name="renderer_failed">页面已停止运行</string>
+    <string name="renderer_hint">请重新连接。如果问题持续，请更新 Android 系统 WebView。</string>
+    <string name="download_hint">请在「更多」中点按保存安卓安装包。</string>
+    <string name="unsafe_link">无法打开此链接</string>
+    <string name="unsafe_hint">应用只允许打开指定的家庭内网控制台。</string>
+    <string name="app_version">LAN Steward · 1.1.4</string>
+    <string name="shortcut_quotas">使用配额</string>
+    <string name="shortcut_devices">设备管理</string>
+    <string name="download_prompt">保存 LAN Steward 安装包？</string>
+    <string name="download_detail">当前版本 1.1.4。将从家庭内网下载，核对包名、签名和版本后，由你选择保存位置。</string>
+    <string name="download_confirm">下载并验证</string>
+    <string name="download_active">正在下载并验证安装包…</string>
+    <string name="download_busy">正在处理安装包，请稍候。</string>
+    <string name="download_saved">已保存。请在文件管理器中点开安装包，按系统提示覆盖安装。</string>
+    <string name="save_failed">无法保存安装包。请确认存储空间充足，再选择其他位置。</string>
+    <string name="save_cancelled">已取消保存。</string>
+    <string name="save_unavailable">系统文件选择器不可用，请检查文件管理器。</string>
+</resources>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="quotas" android:enabled="true"
+        android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_quotas">
+        <intent android:action="me.czx.ikuainexus.QUOTAS"
+            android:targetPackage="me.czx.ikuainexus"
+            android:targetClass="me.czx.ikuainexus.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="devices" android:enabled="true"
+        android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_devices">
+        <intent android:action="me.czx.ikuainexus.DEVICES"
+            android:targetPackage="me.czx.ikuainexus"
+            android:targetClass="me.czx.ikuainexus.MainActivity" />
+    </shortcut>
+</shortcuts>

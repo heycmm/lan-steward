@@ -1,0 +1,50 @@
+// Read-only post-release audit. No credentials, no SSH, no checkout and no upload.
+properties([buildDiscarder(logRotator(numToKeepStr:'20')),disableConcurrentBuilds(),pipelineTriggers([cron('H H/4 * * *')])])
+timeout(time:3,unit:'MINUTES') {
+ node(env.ANDROID_RELEASE_AUDIT_NODE ?: error('Set ANDROID_RELEASE_AUDIT_NODE for this job')) {
+  stage('只读核验内网已签 APK') {
+   sh '''#!/bin/sh
+set -eu
+umask 077
+/usr/bin/python3 -I - <<'CHECK'
+import os,hashlib,json,ssl,re,urllib.request,pathlib,datetime,tempfile
+pkg='me.czx.ikuainexus';pin=os.environ['ANDROID_RELEASE_SIGNER_SHA256'];base=os.environ['ANDROID_RELEASE_UPDATE_BASE'].rstrip('/')
+from urllib.parse import urlsplit
+parts=urlsplit(base)
+assert parts.scheme=='https' and parts.hostname and not parts.username and not parts.password and not parts.query and not parts.fragment and re.fullmatch('[a-f0-9]{64}',pin)
+root=base+'/v1/'+pkg+'/stable/'
+class StopRedirect(urllib.request.HTTPRedirectHandler):
+ def redirect_request(self,*args): return None
+http=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ssl.create_default_context()),StopRedirect())
+def fetch(path):
+ url=root+path;r=http.open(url,timeout=50);assert r.status==200 and r.url==url;return r
+with fetch('latest.json') as r:m=json.loads(r.read(16385))
+h=m['apkSha256'];size=m['apkSize'];v=m['versionCode']
+assert m['schemaVersion']==1 and m['packageName']==pkg and m['channel']=='stable' and m['signerSha256']==pin and re.fullmatch('[a-f0-9]{64}',h) and m['apkFile']==h+'.apk' and type(v) is int and v>0 and type(size) is int and 0<size<=512*1024**2
+dest=pathlib.Path('private-release-readback.json');today=datetime.date.today().isoformat()
+try:old=json.loads(dest.read_bytes()) if dest.is_file() and not dest.is_symlink() else {}
+except ValueError:old={}
+full=True
+# A changed release, first run, or first daily observation gets a complete body verification.
+if old.get('sha256')==h and old.get('day')==today and old.get('size')==size and old.get('pin')==pin and old.get('versionCode')==v and old.get('package')==pkg:full=False
+if full:
+ hh=hashlib.sha256();n=0
+ with fetch(h+'.apk') as r:
+  while True:
+   chunk=r.read(1048576)
+   if not chunk:break
+   n+=len(chunk);assert n<=size;hh.update(chunk)
+ assert n==size and hh.hexdigest()==h
+else:
+ url=root+h+'.apk'
+ with http.open(urllib.request.Request(url,method='HEAD'),timeout=15) as r:assert r.status==200 and r.url==url and int(r.headers['Content-Length'])==size
+receipt=dict(day=today,package=pkg,pin=pin,versionCode=v,size=size,sha256=h,fullBody=full)
+with tempfile.NamedTemporaryFile(mode='w',dir='.',delete=False) as f:json.dump(receipt,f);name=f.name
+os.replace(name,dest)
+print('HTTPS FULL VERIFIED' if full else 'HTTPS UNCHANGED VERIFIED',pkg,v,h,size)
+CHECK
+'''
+   archiveArtifacts artifacts:'private-release-readback.json',fingerprint:false
+  }
+ }
+}
