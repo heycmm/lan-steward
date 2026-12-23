@@ -25,13 +25,14 @@ type batchStatus struct {
 }
 
 // Bytes cannot establish foreground time. Estimate only the matched share
-// of active seconds. Neither a prefetch nor an unrelated transfer can create
-// seconds in which the client was idle.
+// of reported application bytes across active seconds. Device bytes gate
+// activity, but must not dilute the share: iKuai can leave long-lived
+// application counters unchanged for a minute while device counters grow.
 func (w reportWindow) estimate(matched, all, threshold int64) int64 {
-	if w.Active == 0 || matched <= 0 || matched > all {
+	if w.Active == 0 || matched <= 0 || all <= 0 || matched > all {
 		return 0
 	}
-	weight := float64(matched) / float64(max(all, w.Bytes))
+	weight := float64(matched) / float64(all)
 	return min(w.Active, int64(math.Round(float64(w.Active)*weight)), matched/max(1, threshold))
 }
 

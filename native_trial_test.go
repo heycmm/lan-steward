@@ -238,3 +238,47 @@ func TestTrialAdaptiveGapReplay(t *testing.T) {
 		t.Fatal("unimodal gaps shortened policy")
 	}
 }
+
+func TestTrialDelayedCensoredReport(t *testing.T) {
+	// Match a long-lived iKuai connection: device counters move every second,
+	// while the application table reports only a small delta once per minute.
+	f := trialFrame()
+	f.item.Policy.VideoApp, f.item.Policy.VideoGapSeconds = "", 0
+	base := int64(1000)
+	var device, video int64
+	for i := int64(0); i <= 120; i++ {
+		if i > 0 {
+			device += 1 << 20
+		}
+		if i > 0 && i%60 == 0 {
+			video += 180 << 10
+		}
+		s := usage.Snapshot{Online: true, OnlineSince: 700, DeviceValid: true, DeviceBytes: device,
+			Apps: []usage.App{{ID: 77, Name: "Video", Total: video}}}
+		f = measureTrial(t, f, base+i, s)
+	}
+	v := f.meter.trial.view
+	if v.Batches != 2 || v.ReportInterval != 60 || v.Estimated != 120 || v.Buffered != 0 {
+		t.Fatalf("delayed application report not estimated over active seconds: %+v", v)
+	}
+}
+
+func TestTrialKeepsForegroundBurstsPerSecond(t *testing.T) {
+	// A six-megabyte burst every twenty seconds keeps its caching evidence;
+	// it is not a censored batch merely because the counters were quiet.
+	f := trialFrame()
+	base := int64(1000)
+	var video int64
+	for i := int64(0); i <= 60; i++ {
+		if i > 0 && i%20 == 0 {
+			video += 6 << 20
+		}
+		s := trialSnapshot(video, 0)
+		s.DeviceBytes = video
+		f = measureTrial(t, f, base+i, s)
+	}
+	v := f.meter.trial.view
+	if v.Batches != 0 || v.Estimated == 0 || v.Estimated >= 60 {
+		t.Fatalf("foreground cache estimator was collapsed into a batch: %+v", v)
+	}
+}

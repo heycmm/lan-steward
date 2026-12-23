@@ -285,3 +285,40 @@ func TestNativeSessionQuietSegmentsSilence(t *testing.T) {
 		t.Fatalf("background traffic prevented quiet segmentation: %+v", run.view)
 	}
 }
+
+func TestNativeSessionCensoredReports(t *testing.T) {
+	for _, mode := range []string{sessionCompare, sessionEnforce} {
+		t.Run(mode, func(t *testing.T) {
+			item := nativeTestAllowance()
+			item.Policy.Clients = item.Policy.Clients[:1]
+			item.Policy.VideoApp, item.Policy.VideoGapSeconds = "", 0
+			item.Policy.SessionSeconds, item.Policy.RestSeconds = 600, 180
+			item.Policy.ThresholdBPS = 1024
+			n := nativeTimer{scope: usage.NewScope([]string{"Video"})}
+			n.Session = &sessionConfig{Mode: mode, MinBytes: 131072}
+			var device, app int64
+			var live activity
+			for i := int64(0); i <= 120; i++ {
+				if i > 0 {
+					device += 1 << 20
+				}
+				if i > 0 && i%60 == 0 {
+					app += 180 << 10
+				}
+				snapshot := ikuai.ClientSnapshot{Online: true, OnlineSince: 900, DeviceValid: true, DeviceBytes: device,
+					Apps: []ikuai.ClientApp{{ID: 7, Name: "Video", Total: app}}}
+				item, live = readSample(t, &n, item, snapshot, 1797120000+i, live)
+			}
+			v := n.status(1797120120).Session
+			if v.Reports != 2 || v.EstimatedSeconds != 120 {
+				t.Fatalf("unexpected session estimate: %+v", v)
+			}
+			if mode == sessionEnforce && (item.State.Used != 120 || v.ChargedSeconds != 120 || item.State.SessionUsed != 120) {
+				t.Fatalf("enforce did not settle censored reports: %+v %+v", item.State, v)
+			}
+			if mode == sessionCompare && item.State.Used != 2 {
+				t.Fatalf("compare altered the legacy meter: %+v", item.State)
+			}
+		})
+	}
+}

@@ -244,19 +244,26 @@ func (r trialRun) observe(p quota.Policy, d usage.Delta, at, last, charged, repo
 		}
 		return r.direct(p, d, at)
 	}
+	var matched int64
+	for _, c := range d.Matched {
+		if c.PreviouslyMatched {
+			matched += c.Bytes
+		}
+	}
 	// A delayed counter dump does not describe a burst at this instant.
-	// Keep the device activity share separate from per-second features.
-	if reportSeconds > 0 || d.DeviceBytes < d.AllBytes-d.DeviceBytes {
+	// Besides explicit reports and app deltas above twice the device delta,
+	// iKuai can withhold a small application delta while device traffic runs
+	// for a full minute. Treat that censored report as a batch only when the
+	// device was active across multiple seconds and the reported app bytes
+	// are far below the device total; ordinary video bursts keep their
+	// per-second and cache evidence.
+	delayed := w.Seconds > 1 && w.Active > 1 && w.Bytes > 2*d.AllBytes &&
+		matched >= max(int64(sessionMinPeak), p.ThresholdBPS)
+	if reportSeconds > 0 || d.DeviceBytes < d.AllBytes-d.DeviceBytes || delayed {
 		if reportSeconds == 0 && w.Seconds > sessionMaxWindow {
 			r.view.Observed -= w.Seconds
 			r.view.Missing += w.Seconds
 			return r.interrupted("应用延迟上报超过 90 秒，未作估算")
-		}
-		var matched int64
-		for _, c := range d.Matched {
-			if c.PreviouslyMatched {
-				matched += c.Bytes
-			}
 		}
 		r = r.interrupted("本批按设备活跃时间与应用流量占比估算")
 		r.view.Estimated += w.estimate(matched, d.AllBytes, p.ThresholdBPS)

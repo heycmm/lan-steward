@@ -109,3 +109,34 @@ func TestNativeReportCycle(t *testing.T) {
 		t.Fatal("daily balance not retained")
 	}
 }
+
+func TestNativeReportDelayedCensoredReport(t *testing.T) {
+	item := nativeTestAllowance()
+	item.Policy.VideoApp, item.Policy.VideoGapSeconds = "", 0
+	item.Policy.ThresholdBPS = 1024
+	item.Policy.SessionSeconds, item.Policy.RestSeconds = 600, 180
+	var prior ikuai.ClientSnapshot
+	var live activity
+	var pending reportWindow
+	view := batchStatus{ReportWindowSeconds: 90}
+	at := int64(1000)
+	var device, video int64
+	step := func(deviceDelta, appDelta int64) {
+		t.Helper()
+		device += deviceDelta
+		video += appDelta
+		next := ikuai.ClientSnapshot{Online: true, OnlineSince: 900, DeviceValid: true, DeviceBytes: device,
+			Apps: []ikuai.ClientApp{{ID: 11, Name: "Video", Total: video}}}
+		item, live, pending, view = reportSample(item, usage.NewScope([]string{"Video"}).Measure(prior, next, ""), at, live, pending, view)
+		prior = next
+		at++
+	}
+	step(0, 0)
+	for i := 1; i <= 59; i++ {
+		step(1<<20, 0)
+	}
+	step(1<<20, 180<<10)
+	if item.State.Used != 60 || item.State.SessionUsed != 60 || view.LastBatchSeconds != 60 || view.CandidateSeconds != 0 {
+		t.Fatalf("censored application report was not settled over active seconds: %+v %+v", item.State, view)
+	}
+}

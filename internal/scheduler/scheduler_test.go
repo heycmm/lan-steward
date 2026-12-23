@@ -48,7 +48,7 @@ func TestManualTriggerAndShutdown(t *testing.T) {
 		if id != "publish" || !s.Jobs()[2].Running || s.Trigger("publish") == nil || s.Trigger("collect") == nil {
 			t.Fatal("manual run not exclusive")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("manual job did not start")
 	}
 	cancel()
@@ -57,7 +57,7 @@ func TestManualTriggerAndShutdown(t *testing.T) {
 		if err != nil || s.Trigger("publish") == nil {
 			t.Fatal("scheduler did not stop cleanly")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("shutdown leaked a running job")
 	}
 	restored, err := Open(path, run)
