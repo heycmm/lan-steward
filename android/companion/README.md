@@ -5,3 +5,5 @@
 构建前在本地 Gradle 属性设置 appUpdateBase（HTTPS 更新地址）、lanConsoleOrigin（HTTP 控制台 origin，不带路径）和 lanConsoleCookieName（服务端会话 Cookie 的名称，不是值）。未配置会拒绝构建。明文例外只限指定控制台主机，更新仅走 HTTPS。运行 gradle :app:assembleRelease 获取未签名包。
 
 ci/Jenkinsfile.verify 是已发行 APK 的只读核验模板，不编译、签名或发布。管理员在作业中指定 ANDROID_RELEASE_AUDIT_NODE、ANDROID_RELEASE_UPDATE_BASE（HTTPS）和 ANDROID_RELEASE_SIGNER_SHA256（公开证书指纹）。无需签名密钥。
+
+历史 Android 控制台代码保留 ikuai-cli contributors 的 [MIT 版权声明](notices/ikuai-cli-LICENSE.txt)。
