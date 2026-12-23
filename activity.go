@@ -30,6 +30,8 @@ type activity struct {
 	LastAt         int64          `json:"last_at"`
 	LastApps       []string       `json:"last_apps"`
 	end            int64
+	videoWindow    [videoBurstWindow]int64
+	videoAt        int64
 }
 
 type counts struct {

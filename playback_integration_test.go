@@ -11,6 +11,59 @@ import (
 	"lansteward/internal/quota"
 )
 
+func TestVideoWindowedBurstCreditsCacheGap(t *testing.T) {
+	const client, mac, movie = "192.0.2.20", "02:00:00:00:00:20", "Video"
+	p := quota.Policy{ID: "throttled", Clients: []string{client}, Apps: []string{movie}, Enabled: true,
+		Clock: quota.ClockTraffic, ThresholdBPS: 10, DailySeconds: 3600,
+		VideoApp: movie, VideoGapSeconds: 20}
+	if err := quota.Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	empty := observed{valid: true, macs: map[string]string{client: mac}}
+	burst := func(bytes int64) observed {
+		return observed{valid: true, macs: map[string]string{client: mac},
+			payload: map[appKey]counts{{client, movie}: {connection: bytes}}}
+	}
+	now := int64(1797000000)
+	item, live := allowance{Policy: p}, activity{}
+	item, live = samplePolicy(item, empty, now, live)
+	item, live = samplePolicy(item, burst(videoBurstBytes), now+1, live)
+	for i := int64(2); i <= 5; i++ {
+		item, live = samplePolicy(item, empty, now+i, live)
+	}
+	// Throttled loading below 64 KiB/s for four seconds: only the sliding
+	// burst window can recognize it and bridge the earlier cache pause.
+	for i := int64(6); i <= 9; i++ {
+		item, live = samplePolicy(item, burst(40*1024), now+i, live)
+	}
+	if item.State.Used != 9 || item.State.EstimatedToday != 4 {
+		t.Fatalf("throttled cache burst was not recognized across seconds: %+v", item.State)
+	}
+}
+
+func TestFlowRetentionTracksConfiguredWindows(t *testing.T) {
+	s := &service{usage: &usageState{}}
+	if got := s.flowRetention(); got != flowRetentionBase {
+		t.Fatalf("empty retention = %d, want %d", got, flowRetentionBase)
+	}
+	s.usage.items = []allowance{{Policy: quota.Policy{Enabled: true, VideoApp: "Video", VideoGapSeconds: 60}}}
+	if got := s.flowRetention(); got != 120 {
+		t.Fatalf("video retention = %d, want 120", got)
+	}
+	s.usage.items = []allowance{
+		{Policy: quota.Policy{Enabled: true, VideoApp: "Video", VideoGapSeconds: 1000}},
+		{Policy: quota.Policy{Enabled: true, Clock: quota.ClockTraffic, Apps: []string{"Video"}}},
+	}
+	s.usage.local = localPlan{sessionConfig: sessionConfig{Mode: sessionCompare}, window: 5}
+	if got := s.flowRetention(); got != flowRetentionMax {
+		t.Fatalf("bounded retention = %d, want %d", got, flowRetentionMax)
+	}
+	s.usage.items = []allowance{{Policy: quota.Policy{Enabled: true, Clock: quota.ClockTraffic, Apps: []string{"Video"}}}}
+	if got := s.flowRetention(); got != sessionMaxWindow+flowRetentionSlack {
+		t.Fatalf("local session retention = %d, want %d", got, sessionMaxWindow+flowRetentionSlack)
+	}
+}
+
 func TestVideoFirstBaselineEvidenceAnchorsCacheGap(t *testing.T) {
 	const client, mac, movie = "192.0.2.20", "02:00:00:00:00:20", "Video"
 	p := quota.Policy{ID: "first", Clients: []string{client}, Apps: []string{movie}, Enabled: true,

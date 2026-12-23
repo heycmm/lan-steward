@@ -18,10 +18,31 @@ type appKey struct{ client, name string }
 // as soon as the block or pause ends.
 const manualHoldSeconds int64 = 3600
 
-// trafficFlowRetention keeps a recently active DNS-derived lease attributable
-// across cached-playback pauses and short disconnects. It covers the maximum
-// configured video gap (180s) plus confirmation and window slack.
-const trafficFlowRetention int64 = 300
+// flowRetention keeps a recently active DNS-derived lease attributable only as
+// long as the configured estimators can use it (RouterWeave-style evidence
+// lifetime). A short base covers TTL churn; video gaps and local session quiet
+// windows extend it, with a hard upper bound for the flow table.
+const (
+	flowRetentionBase  int64 = 30
+	flowRetentionSlack int64 = 60
+	flowRetentionMax   int64 = 600
+)
+
+func (s *service) flowRetention() int64 {
+	retention := flowRetentionBase
+	for _, a := range s.usage.items {
+		if !a.Policy.Enabled {
+			continue
+		}
+		if a.Policy.VideoApp != "" {
+			retention = max(retention, a.Policy.VideoGapSeconds+flowRetentionSlack)
+		}
+		if a.Policy.Clock == quota.ClockTraffic && s.usage.local.applies(a.Policy) {
+			retention = max(retention, sessionMaxWindow+flowRetentionSlack)
+		}
+	}
+	return min(retention, flowRetentionMax)
+}
 
 type lease struct {
 	Hold int64 `json:"hold,omitempty"`
@@ -73,6 +94,7 @@ func (s *service) attribute(batch meter.Sample, now int64) observed {
 	q := s.usage
 	o := observed{payload: map[appKey]counts{}, macs: map[string]string{}, valid: batch.OK && !q.overflow}
 	q.overflow = false
+	retention := s.flowRetention()
 	if !o.valid || len(batch.Rows) > meter.MaxPairs {
 		o.valid = false
 		return o
@@ -119,8 +141,9 @@ func (s *service) attribute(batch meter.Sample, now int64) observed {
 			c.dns += row.Bytes
 			o.payload[k] = c
 			// Keep a live, uniquely identified stream attributable across
-			// short DNS TTLs, cached-playback pauses and reconnects.
-			dest.Until = max(dest.Until, now+trafficFlowRetention)
+			// short DNS TTLs, cached-playback pauses and reconnects, bounded
+			// by the configured estimator windows.
+			dest.Until = max(dest.Until, now+retention)
 			q.flows[row.Pair] = dest
 		}
 	}

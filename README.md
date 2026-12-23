@@ -50,6 +50,23 @@ docker compose -p lan-steward-demo down
 - **常规网关**可订阅[签名规则库](https://github.com/heycmm/lan-steward-rules)，也可利用 DNS 应答关联设备与目标地址。爱快原生计时需要单独绑定已有规则。
 - **管理页**由可选的 React 控制台提供，通过 Unix 套接字访问网关。关闭网页不会停止后台计时。
 
+## 算法参考与论文
+
+活跃时间、缓存播放和静默桥接的判定参考了以下公开研究。当前实现仍是确定性的轻量规则，未复现论文中的训练模型；引用用于说明特征与状态机来源，以及测量边界。
+
+- **RouterWeave: A Unified Observation Layer for Cross-Platform Activity Analysis via Home Routers.** Chengeng Liu, Ronghua Li, Yan Long, Shinan Liu. arXiv:2611.26134, 2026. [论文](https://arxiv.org/abs/2611.26134) · [代码](https://github.com/naisslab/routerweave)
+  - 参考其路由器侧加密流量活动窗口、缓冲视频的“先突发后静默”特征和证据生命周期；本项目的 DNS 流归属租约随已配置的视频间隔或本地会话窗口保留。
+- **Requet: Real-Time QoE Metric Detection for Encrypted YouTube Traffic.** Craig Gutterman et al. *ACM Transactions on Multimedia Computing, Communications, and Applications*, 16(2s), 2020. [DOI: 10.1145/3394498](https://doi.org/10.1145/3394498)
+  - 参考其从加密流突发/分块特征判断播放与缓冲状态；本项目用单秒突发和 5 秒滑动窗口识别限速缓存加载。
+- **ViCrypt to the Rescue: Real-Time, Machine-Learning-Driven Video-QoE Monitoring for Encrypted Streaming Traffic.** Sarah Wassermann, Michael Seufert, Pedro Casas, Li Gang, Kuang Li. *IEEE Transactions on Network and Service Management*, 17(4), 2020. [DOI: 10.1109/TNSM.2020.3036497](https://doi.org/10.1109/TNSM.2020.3036497)
+  - 参考其 1 秒粒度流特征和短窗口检测思路，用于本项目 1 秒采样与连续观看估算。
+- **BUFFEST: Predicting Buffer Conditions and Real-time Requirements of HTTP(S) Adaptive Streaming Clients.** Vengatanathan Krishnamoorthi, Niklas Carlsson, Emir Halepovic, Eric Petajan. *ACM MMSys*, 2017. [DOI: 10.1145/3083187.3083193](https://doi.org/10.1145/3083187.3083193)
+  - 参考其用缓冲区状态而非单次字节阈值推断缓存播放持续时间的框架。
+- **Digital Phenotyping via Passive Network Traffic Monitoring: Prospective Observational Study in University Students.** Rameen Mahmood et al. *JMIR Formative Research*, 10:e84618, 2026. [DOI: 10.2196/84618](https://doi.org/10.2196/84618)
+  - 说明被动网络流量难以可靠区分前台使用、后台进程和完全离线行为，是[文档开头](#lan-steward)所述数据边界依据之一。
+- **DeLoad: Demand-Driven Short-Video Preloading with Scalable Watch-Time Estimation.** Tong Liu et al. *ACM Multimedia*, 2025. [DOI: 10.1145/3746027.3754849](https://doi.org/10.1145/3746027.3754849)
+  - 其基于已缓存时长的观看概率模型可作为后续把固定视频估算窗口改为自适应预算的参考；当前版本尚未采用概率模型。
+
 ## 数据和许可
 
 运行配置、设备标识、会话、私有域名与签名材料应留在部署环境。提交问题时请使用虚构地址和脱敏样本。停止旁路机前先把终端的网关与 DNS 恢复原值。

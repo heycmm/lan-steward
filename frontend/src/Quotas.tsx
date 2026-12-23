@@ -315,7 +315,7 @@ function VideoSettings({policy:p,change,native}:{policy:Policy;native?:NativeRul
           onChange={e=>change({...p,video_gap_seconds:e.target.valueAsNumber})}/>
       </label>}
     </div>
-    {p.video_app?<><p>可设 1 至 180 秒，推荐 120 秒。仅所选应用在同一设备上每秒流量达到 64 KiB 且达到计时阈值时，才算一次有效信号。</p>
+    {p.video_app?<><p>可设 1 至 180 秒，推荐 120 秒。仅所选应用在同一设备上单秒达到 64 KiB 且达到计时阈值，或在连续 5 秒内累计达到 128 KiB 且至少一秒达到 32 KiB 和计时阈值时，才算一次有效信号。</p>
       <p>两次信号间隔未超过设定值，才补计期间未计时的秒数。等待时不预扣，超时、休息或采样中断时丢弃。预加载也可能触发估算。</p></>:
       <p>可为一个分段加载视频的应用估算间隔用时。其他应用仍按流量计时。</p>}
   </fieldset>;
