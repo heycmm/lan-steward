@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.*
-import java.io.File
 import java.util.concurrent.Executors
 
 /** No credentials or platform data are sent to the VPN-only update service. */
@@ -72,7 +71,7 @@ class AppUpdateActivity : Activity() {
     }
     private fun download(r:UpdateRelease){
         pending("正在下载并核对安装包…")
-        async({val f=client(this).download(r,File(cacheDir,"apk-updates"),cancel)
+        async({val f=client(this).download(r,VerifiedInstaller.updateCacheDirectory(this),cancel)
             VerifiedInstaller.prepare(this,f,r.versionCode,r.versionName,r.apkSha256,r.signerSha256)}){c->
             candidate=c;ready()
         }
