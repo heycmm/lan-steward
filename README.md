@@ -52,10 +52,15 @@ docker compose -p lan-steward-demo down
 
 ## 算法参考与论文
 
-活跃时间、缓存播放和静默桥接的判定参考了以下公开研究。当前实现仍是确定性的轻量规则，未复现论文中的训练模型；引用用于说明特征与状态机来源，以及测量边界。
+爱快原生模式由 LAN Steward 计算时间和配额，爱快执行应用阻断与解除。[计时算法对照](docs/quotas.md#爱快计时算法对照)在同一份累计字节上试算，管理页可对比同期实际扣时。以下研究提供了方法和特征选择依据。项目没有逐包数据、播放进度或真实前台标签，论文中的精度不能直接用于本项目。
 
 - **RouterWeave: A Unified Observation Layer for Cross-Platform Activity Analysis via Home Routers.** Chengeng Liu, Ronghua Li, Yan Long, Shinan Liu. arXiv:2611.26134, 2026. [论文](https://arxiv.org/abs/2611.26134) · [代码](https://github.com/naisslab/routerweave)
-  - 参考其路由器侧加密流量活动窗口、缓冲视频的“先突发后静默”特征和证据生命周期；本项目的 DNS 流归属租约随已配置的视频间隔或本地会话窗口保留。
+  - 参考附录 C.1 的多尺度活动窗口和延迟确认。对照算法合并同一应用 5、10、30 秒的证据。
+- **[Periodic Transfers in Mobile Applications](https://web.eecs.umich.edu/~zmao/Papers/periodic_www2012.pdf)**，Feng Qian 等，WWW 2012，第 4.2 节。参考带时间容差的周期检测，识别疑似后台心跳。
+- **[User Session Identification Based on Strong Regularities in Inter-activity Time](https://arxiv.org/abs/1411.2878)**，Aaron Halfaker 等，第 3.1 节。对活动间隔取对数，用双高斯混合模型估计会话分界。
+- **[eMIMIC](https://tarunmangla.github.io/files/emimic_tnsm19.pdf)**，Tarun Mangla 等，IEEE TNSM 2019，式 2。参考下载补充、播放消耗的缓存估计方法。
+- **[Dashlet](https://www.usenix.org/conference/nsdi23/presentation/li-zhuqi)**，Zhuqi Li 等，NSDI 2023，第 3 节。借鉴划走时间的概率建模，项目以下载间隔近似可观测的持续时间。
+- **[Identifying Application Phases in Mobile Encrypted Network Traffic](https://essay.utwente.nl/fileshare/file/79732/TychoTeesselink_MA_EEMCS.pdf)**，Tycho Teesselink，2019 年硕士论文，表 III。借鉴前后台分类与按时间验证的思路。对照算法的随机森林仅用合成样本训练。
 - **Requet: Real-Time QoE Metric Detection for Encrypted YouTube Traffic.** Craig Gutterman et al. *ACM Transactions on Multimedia Computing, Communications, and Applications*, 16(2s), 2020. [DOI: 10.1145/3394498](https://doi.org/10.1145/3394498)
   - 参考其从加密流突发/分块特征判断播放与缓冲状态；本项目用单秒突发和 5 秒滑动窗口识别限速缓存加载。
 - **ViCrypt to the Rescue: Real-Time, Machine-Learning-Driven Video-QoE Monitoring for Encrypted Streaming Traffic.** Sarah Wassermann, Michael Seufert, Pedro Casas, Li Gang, Kuang Li. *IEEE Transactions on Network and Service Management*, 17(4), 2020. [DOI: 10.1109/TNSM.2020.3036497](https://doi.org/10.1109/TNSM.2020.3036497)
@@ -65,7 +70,7 @@ docker compose -p lan-steward-demo down
 - **Digital Phenotyping via Passive Network Traffic Monitoring: Prospective Observational Study in University Students.** Rameen Mahmood et al. *JMIR Formative Research*, 10:e84618, 2026. [DOI: 10.2196/84618](https://doi.org/10.2196/84618)
   - 说明被动网络流量难以可靠区分前台使用、后台进程和完全离线行为，是[文档开头](#lan-steward)所述数据边界依据之一。
 - **DeLoad: Demand-Driven Short-Video Preloading with Scalable Watch-Time Estimation.** Tong Liu et al. *ACM Multimedia*, 2025. [DOI: 10.1145/3746027.3754849](https://doi.org/10.1145/3746027.3754849)
-  - 其基于已缓存时长的观看概率模型可作为后续把固定视频估算窗口改为自适应预算的参考；当前版本尚未采用概率模型。
+  - 研究已缓存时长与观看概率的关系。正式扣时仍使用配置的确认窗口，对照算法另行估计缓存可支持的时长。
 
 ## 数据和许可
 

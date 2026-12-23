@@ -1,7 +1,7 @@
 import {useState,useEffect} from 'react'
 import {Activity, Check, ChevronRight, CirclePause, Laptop, Pencil, Router, Search, Server, ShieldCheck, X} from 'lucide-react'
 import {DeviceTarget,deviceLink} from './DeviceTarget'
-import {NativeScope,SessionReport,sessionEnforced,localReading,connectionScope,type LocalOptions,type LocalSession,ruleState,nativeTiming,batchRule,BatchReport,type NativeRule,countDNSOnly,trafficStatus,currentActivity,type NetworkActivity,type VideoPolicy,type TrafficSample,type Coverage,type Inspection} from './Quotas'
+import {NativeScope,SessionReport,TrialReport,sessionEnforced,localReading,connectionScope,type LocalOptions,type LocalSession,ruleState,nativeTiming,batchRule,BatchReport,type NativeRule,countDNSOnly,trafficStatus,currentActivity,type NetworkActivity,type VideoPolicy,type TrafficSample,type Coverage,type Inspection} from './Quotas'
 import {request,post,message,dateTime,duration,fmt,type Device,type Notify} from './shared'
 
 interface Row{category:string;queries:number;refused:number;until:number}
@@ -113,6 +113,7 @@ export function Overview({state:st,quota:q,devices,gateway,stamp}:{state:State;q
       <div className="between"><h2>爱快应用策略</h2><a href={deviceLink('quotas',st.client)}>编辑时间<ChevronRight size={15}/></a></div>
       {rule&&bound?<NativeScope native={rule} target={{id:bound.policy.id,client:st.client,disabled:bound.conflict}}/>:<p>正在核对爱快规则。</p>}
       {bound&&<SessionReport item={bound} plan={q} now={q.server_time}/>}
+      {rule&&<TrialReport native={rule} now={q.server_time}/>}
     </section>:<section className="panel traffic">
       <div className="between"><h2>今日 DNS 活动</h2>{!observe&&<a href={deviceLink('tools',st.client)}>查看策略<ChevronRight size={15}/></a>}</div>
       <div className="stats">{[['查询次数',dns],['已拒绝查询',refused],['可匹配应用',st.mapped],['手动拦截应用',st.blocked?.length||0]].map(([k,v])=><div key={k}><small>{k}</small><strong>{fmt(+v)}</strong></div>)}</div>

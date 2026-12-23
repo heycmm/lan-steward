@@ -18,6 +18,7 @@ type nativeMeter struct {
 	batch    reportWindow
 	report   batchStatus
 	run      sessionRun
+	trial    trialRun
 }
 
 // A frame is a proposed transition. Publish it only after saving any change
@@ -31,7 +32,7 @@ type nativeFrame struct {
 func (m nativeMeter) interrupt(reason string) nativeMeter {
 	m.report.CandidateSeconds = 0
 	m.report.BatchStatus = ""
-	return nativeMeter{report: m.report, run: m.run.interrupted(reason)}
+	return nativeMeter{report: m.report, run: m.run.interrupted(reason), trial: m.trial.interrupted(reason)}
 }
 
 func (plan nativePlan) enforces(p quota.Policy) bool {
@@ -74,8 +75,12 @@ func (f nativeFrame) measure(plan nativePlan, current usage.Snapshot, at int64) 
 	default:
 		f.item, f.live = nativeSample(f.item, delta, at, f.live)
 	}
+	charged := max(0, f.item.State.Used-before.Used)
 	if active {
-		m.run.view.ChargedSeconds += max(0, f.item.State.Used-before.Used)
+		m.run.view.ChargedSeconds += charged
+	}
+	if p.Clock == quota.ClockTraffic {
+		m.trial = m.trial.observe(p, delta, at, before.LastSample, charged, plan.reportSeconds)
 	}
 	f.meter = m
 	return f, err

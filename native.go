@@ -22,6 +22,7 @@ type nativeSource struct {
 
 type nativeStatus struct {
 	Session *sessionView `json:"session,omitempty"`
+	Trial   *trialView   `json:"trial,omitempty"`
 	batchStatus
 	Ready        bool          `json:"ready"`
 	Online       bool          `json:"online"`
@@ -58,6 +59,9 @@ func (n *nativeTimer) status(now int64) nativeStatus {
 	v := n.view
 	v.GroupDetails = n.Groups
 	v.batchStatus = n.meter.report
+	if trial := n.meter.trial.view; sameBeijingDay(trial.Since, now) {
+		v.Trial = &trial
+	}
 	if n.Session == nil || n.Session.Mode != sessionEnforce {
 		v.ReportWindowSeconds = n.ReportWindowSeconds
 	}
@@ -170,6 +174,9 @@ func (f nativeFrame) transition(plan nativePlan, view nativeStatus, snapshot usa
 	f.meter = f.meter.interrupt(view.Status)
 	f.live = activity{}
 	if sampleErr != nil && f.item.State.LastSample != 0 {
+		if sameBeijingDay(f.meter.trial.view.Since, at) && at > f.item.State.LastSample {
+			f.meter.trial.view.Missing += at - f.item.State.LastSample
+		}
 		f.item.State = quota.Sample(f.item.Policy, f.item.State, at, 0, false)
 	}
 	f.item.State.LastSample = 0
@@ -190,15 +197,24 @@ func (s *service) publishNative(n *nativeTimer, f nativeFrame, view nativeStatus
 	return nil
 }
 
-func (s *service) tickNative(ctx context.Context, n *nativeTimer) error {
+// Anchor the cadence to the ticker, not to the previous handler's latency.
+// Use elapsed monotonic time for the phase and the current wall clock for
+// the quota day. A late handler observes only its current slot.
+func nativeSlot(origin, start, next time.Time) (time.Time, bool) {
+	slot := start.Add(-(start.Sub(origin) % time.Second))
+	return slot, !slot.Before(next)
+}
+
+func (s *service) tickNative(ctx context.Context, n *nativeTimer, origin time.Time) error {
 	n.op.Lock()
 	defer n.op.Unlock()
 	start := time.Now()
-	if start.Before(n.nextPoll) {
+	slot, ready := nativeSlot(origin, start, n.nextPoll)
+	if !ready {
 		return nil
 	}
-	at := start.Unix()
-	n.nextPoll = start.Add(time.Second)
+	at := slot.Unix()
+	n.nextPoll = slot.Add(time.Second)
 	if n.pendingEdit != nil {
 		return s.syncNative(ctx, n)
 	}
@@ -238,14 +254,14 @@ func (s *service) tickNative(ctx context.Context, n *nativeTimer) error {
 	if sampleErr == nil && !view.Online && view.Confirmed && !desired && !view.Enabled {
 		delay := 4 * time.Second
 		if a.State.Deadline > 0 {
-			if until := time.Until(time.Unix(a.State.Deadline, 0)); until < delay {
+			if until := time.Unix(a.State.Deadline, 0).Sub(slot); until < delay {
 				delay = until
 			}
 		}
 		if delay < 0 {
 			delay = 0
 		}
-		n.nextPoll = start.Add(delay)
+		n.nextPoll = slot.Add(delay)
 	}
 	if view.Confirmed && (desired != view.Enabled || a.State.Pending || at-n.checked >= 15) || !view.Confirmed && at-n.checked >= 3 {
 		return s.syncNative(ctx, n)
@@ -254,10 +270,11 @@ func (s *service) tickNative(ctx context.Context, n *nativeTimer) error {
 }
 
 func (s *service) runNative(ctx context.Context, n *nativeTimer) error {
+	origin := time.Now()
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
 	for {
-		if err := s.tickNative(ctx, n); err != nil && ctx.Err() == nil {
+		if err := s.tickNative(ctx, n, origin); err != nil && ctx.Err() == nil {
 			slog.Warn("iKuai synchronization will retry", "rule_id", n.Rule.ID, "error", err)
 		}
 		select {

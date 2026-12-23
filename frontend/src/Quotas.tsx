@@ -19,6 +19,12 @@ type SessionReading = {
   estimated_seconds:number; charged_seconds:number; last_report_at:number; last_added:number;
   status:string; min_bytes:number;
 };
+type TrialReading = {
+  since:number; charged_seconds:number; estimated_seconds:number; buffered_seconds:number; pending_seconds:number;
+  periodic_events:number; batches:number; observed_seconds:number; missing_seconds:number; report_interval_seconds:number;
+  cutoff_seconds:number; learned:boolean; buffer_seconds:number; bytes_per_second:number; rate_samples:number;
+  votes:number; trees:number; status:string;
+};
 export type LocalSession={
   session?:SessionReading & {window_seconds:number;peak_bytes:number};
 };
@@ -30,6 +36,7 @@ export type LocalOptions={
 export const connectionScope="连接级阻断，未识别连接放行。已收录域名仍受 DNS 限制，不按 IP 拦截或计时。";
 export type NativeRule={
   session?:SessionReading;
+  trial?:TrialReading;
   ready:boolean;online:boolean;confirmed:boolean;enabled:boolean;status:string;last_sample:number;
   rule_id:number;protocols:string[];groups:string[];group_details?:RuleGroup[];
   report_window_seconds?:number;candidate_seconds?:number;last_batch_at?:number;last_batch_seconds?:number;batch_status?:string;
@@ -137,6 +144,35 @@ export function SessionReport({item,plan,now}:{item:SessionItem;plan:Timing;now:
     {recent&&<small>最近上报 {eventTime(reading.last_report_at,now)} · 本批新增估算 {reading.last_added} 秒</small>}
     {local?<small>每 {local.window_seconds} 秒统计一批。同一应用再次达标才确认；中间最长 90 秒的静默作为缓存播放合并补计，重叠区间只算一次，超过 90 秒或中断采样会清除候选。每批该应用至少 {fmt(local.min_bytes)} 字节，且至少一秒达到 {fmt(Math.max(local.peak_bytes,policy.threshold_bps))} 字节。缓存、暂停和后台传输可能影响估算。</small>:
       <small>同一应用有两批达标才确认会话，中间可隔一批。每批该应用新增至少 {fmt(reading.min_bytes)} 字节，设备至少一秒达到 {fmt(Math.max(32768,policy.threshold_bps))} 字节。缓存和后台下载可能产生误差。</small>}
+  </section>;
+}
+
+export function TrialReport({native,now}:{native:NativeRule;now:number}):JSX.Element|null {
+  const r=native.trial;
+  if(!r)return null;
+  const difference=r.estimated_seconds-r.charged_seconds;
+  const stale=native.ready&&native.online&&native.last_sample>0&&now-native.last_sample>2;
+  return <section className="lsq-session" aria-label="计时算法对照">
+    <div className="lsq-heading"><b>计时算法对照</b><span className="lsq-session-note">仅试算 · 不影响阻断</span></div>
+    <small>本轮自 {at(r.since)} 起 · {stale?"等待新采样":r.status}
+      {!stale&&r.pending_seconds>0&&<span className="lsq-pending"> · {r.pending_seconds} 秒待确认</span>}
+    </small>
+    <dl>
+      <div><dt>同期实际扣时</dt><dd>{elapsed(r.charged_seconds)}</dd></div>
+      <div><dt>新算法试算</dt><dd>{elapsed(r.estimated_seconds)}</dd></div>
+      <div><dt>试算与扣时之差</dt><dd>{difference>0?"+":difference<0?"−":""}{elapsed(Math.abs(difference))}</dd></div>
+    </dl>
+    {r.missing_seconds>0&&<small className="lsq-warning">有 {fmt(r.missing_seconds)} 秒缺少可比数据，差值包含这些时段的实际扣时。</small>}
+    <details className="lsq-trial">
+      <summary>查看试算依据</summary>
+      <p>有效观测 {elapsed(r.observed_seconds)} · 疑似心跳 {fmt(r.periodic_events)} 次 · 集中上报 {fmt(r.batches)} 批
+        {r.report_interval_seconds>0&&" · 最近上报间隔 "+r.report_interval_seconds+" 秒"}</p>
+      {(r.buffered_seconds>0||r.cutoff_seconds>0)&&<p>视频补计 {elapsed(r.buffered_seconds)}，已含在试算中。只补计两次强信号之间的时间。</p>}
+      {r.cutoff_seconds>0&&<p>{r.learned?"自适应间隔":"沿用设定间隔"} {r.cutoff_seconds} 秒 · 估计缓存剩余 {r.buffer_seconds} 秒 ·
+        {r.rate_samples<3?" 初始假设速率 ":" 历史中位速率 "}{fmt(Math.round(r.bytes_per_second/1024))} KiB/s</p>}
+      {r.batches>0&&<p>集中上报的批次按设备活跃秒数和应用流量占比估算，跳过逐秒分类。</p>}
+      {!(native.report_window_seconds??0)&&<p>按 5、10、30 秒窗口确认活跃。最近匹配中最高前台票数 {r.votes}/{r.trees}。分类器用合成样本训练，无法直接观测屏幕或播放状态。</p>}
+    </details>
   </section>;
 }
 
@@ -572,6 +608,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm}:{
     {!enforce&&p.video_app&&<p className="lsq-video-mode">连续观看估算 · {p.video_app} · 间隔不超过 {p.video_gap_seconds} 秒</p>}
     <TrafficDetails item={item} plan={plan} now={now}/>
     <SessionReport item={item} plan={plan} now={now}/>
+    {native&&<TrialReport native={native} now={now}/>}
     {!observe&&<p>{p.session_seconds ? (p.clock==="elapsed"?"固定倒计时":enforce?"按会话估算":"按活跃时间")+" · 休息 "+p.rest_seconds/60+" 分钟":"仅限每日总额"}
       {!enforce && (!item.activity || plan.sample_seconds!==1 || preview || plan.meter==="off") && " · 阈值 "+p.threshold_bps.toLocaleString("zh-CN")+" 字节/秒"}
       {p.daily_seconds>0 && " · 每日 "+elapsed(p.daily_seconds)}

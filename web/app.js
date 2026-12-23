@@ -767,7 +767,7 @@ byId("updates").onclick=()=>{
   else execute(openUpdates);
 };
 /** @typedef {{id:string,clients:string[],apps:string[],daily_seconds:number,session_seconds:number,rest_seconds:number,clock:"elapsed"|"traffic",threshold_bps:number,enabled:boolean,video_app?:string,video_gap_seconds?:number}} QuotaPolicy */
-/** @typedef {{rule_id:number,confirmed:boolean,protocols:string[],groups:string[],group_details?:{name:string,members:string[]}[]}} NativeScope */
+/** @typedef {{rule_id:number,confirmed:boolean,trial?:{charged_seconds:number,estimated_seconds:number,missing_seconds:number},protocols:string[],groups:string[],group_details?:{name:string,members:string[]}[]}} NativeScope */
 /** @typedef {{policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:NativeScope,conflict:boolean}} Quota */
 /** @typedef {{mode:"gateway"|"preview",meter:"ebpf"|"packet"|"off",observe_only?:boolean,standby?:boolean,inspection?:{enabled:boolean,ready:boolean,identified:number,tracked:number},server_time:number,healthy:boolean,last_sample:number,error:string,clients:string[],apps:string[],policies:Quota[]}} QuotaPlan */
 /** @type {QuotaPlan} */
@@ -862,6 +862,11 @@ function quotaCard(item) {
   field("apps").textContent=quotaScope(item).join("、");
   if (item.native) {
     field("scope-note").textContent="爱快规则 #"+item.native.rule_id+" · "+nativeScopeNote;
+    const trial=item.native.trial;
+    if (trial) {
+      field("scope-note").textContent+=" 同期扣时 "+duration(trial.charged_seconds)+" · 新算法试算 "+duration(trial.estimated_seconds)+"（不影响阻断）";
+      if (trial.missing_seconds) field("scope-note").textContent+=" · "+trial.missing_seconds+" 秒缺少可比数据";
+    }
     action("delete").hidden=true;
     action("edit").textContent="编辑时长";
   }
