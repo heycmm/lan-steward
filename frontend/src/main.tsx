@@ -10,6 +10,7 @@ import {Library} from './Library'
 import {NativeScope,Quotas} from './Quotas'
 import {DeviceTarget,deviceLink} from './DeviceTarget'
 import {Maintenance} from './Maintenance'
+import {DomainBlocks} from './DomainBlocks'
 
 const allLinks=[
   {id:'overview',name:'网络概览',short:'概览',icon:LayoutDashboard},
@@ -44,7 +45,7 @@ async function snapshot(page:string,ip:string,prev:Data|undefined):Promise<Data>
   return {state,quota,inventory:inv,devices,last,stamp:performance.now()}
 }
 
-function RuleLibrary({devices,client,quota}:{devices:Device[];client:string;quota:Snapshot}){
+function RuleLibrary({devices,client,quota,notify}:{devices:Device[];client:string;quota:Snapshot;notify:Notify}){
   const rows=quota.policies.filter(item=>item.native&&(!client||item.policy.clients.includes(client)))
   return <div className="stack">
     <header className="heading"><div><h1>应用规则库</h1><p>按设备选择计时和拦截的应用，保存前可核对差异。</p></div></header>
@@ -57,6 +58,7 @@ function RuleLibrary({devices,client,quota}:{devices:Device[];client:string;quot
         <div className="between"><h2>{device?.name||ip}</h2><a href={deviceLink('quotas',ip)}>时间设置<ChevronRight size={16}/></a></div>
         <p className="hint">{device?.name&&ip+' · '}{device?.mac&&device.mac+' · '}{policy.enabled?'配额已启用':'配额已停用'}</p>
         {native&&<NativeScope native={native} target={{id:policy.id,client:ip,disabled:conflict}}/>}
+        {!conflict&&<DomainBlocks client={ip} notify={notify}/>}
         {conflict&&<p role="alert">设备归属冲突，请先核对 MAC 地址。</p>}
       </section>
     })}
@@ -163,7 +165,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
           </section>:page==='devices'?<Devices observeOnly={observe} nativeClients={nativeClients} lanAccess={data.state.lan_access===true} devices={data.devices} captured={data.inventory.captured} notify={notify} refresh={reload}/>
           :missing?<div role="alert">此设备已不在网关受管名单中。<a href="#devices">返回设备列表</a></div>
           :page==='quotas'||(observe&&(page==='library'||page==='tools'))?<Quotas nativeClients={nativeClients} key={target} lanAccess={data.state.lan_access===true} devices={data.devices} initialClient={target} notify={notify}/>
-          :page==='library'&&nativeLibrary?<RuleLibrary devices={managed} client={actionIP} quota={data.quota}/>
+          :page==='library'&&nativeLibrary?<RuleLibrary devices={managed} client={actionIP} quota={data.quota} notify={notify}/>
           :page==='library'?<Library key={actionIP} devices={managed} client={actionIP} notify={notify} onChange={reload}/>
           :page==='tools'?<div className="stack"><h1>策略与更新</h1><Maintenance native={native} devices={managed} client={actionIP} notify={notify}/></div>
           :data.state.client===overviewClient?<Overview state={data.state} quota={data.quota} devices={managed} gateway={data.inventory.gateway} stamp={data.stamp}/>

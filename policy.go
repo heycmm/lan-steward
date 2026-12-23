@@ -23,20 +23,22 @@ type service struct {
 	panel     consoleBinding
 	tasks     *scheduler.Scheduler
 	// Writers acquire edits before mu. DNS lookups only use mu and never wait on disk.
-	edits   sync.Mutex
-	loading sync.Mutex
-	preview bool
-	queue   batch
-	cfg     settings
-	model   advisor.Config
-	demo    bool
-	mu      sync.Mutex
-	index   *index
-	day     string
-	metrics map[scope]counter
-	paused  map[scope]time.Time
-	blocks  blockSet
-	warning string
+	edits        sync.Mutex
+	loading      sync.Mutex
+	preview      bool
+	queue        batch
+	cfg          settings
+	model        advisor.Config
+	demo         bool
+	mu           sync.Mutex
+	domainMu     sync.Mutex
+	domainBlocks []domainBlock
+	index        *index
+	day          string
+	metrics      map[scope]counter
+	paused       map[scope]time.Time
+	blocks       blockSet
+	warning      string
 }
 
 func (s *service) rotate(now time.Time) {

@@ -94,6 +94,8 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /api/{method}", s.mutate)
 	mux.HandleFunc("GET /api/reviews", func(w http.ResponseWriter, r *http.Request) { send(w, s.listReviews(time.Now())) })
 	mux.HandleFunc("POST /api/reviews/{action}", s.reviewAPI)
+	mux.HandleFunc("GET /api/domain-blocks", s.domainBlocksHTTP)
+	mux.HandleFunc("POST /api/domain-blocks/{action}", s.domainBlocksHTTP)
 	for path, asset := range map[string]string{"/{$}": "index.html", "/style.css": "style.css", "/app.js": "app.js"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "web/"+asset) })
 	}
