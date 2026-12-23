@@ -350,7 +350,7 @@ func (s *consoleServer) internalRequest(r *http.Request, body []byte) *http.Requ
 	target := &url.URL{Scheme: "http", Host: "127.0.0.1:" + s.cfg.relayPort, Path: r.URL.Path}
 	if strings.HasPrefix(target.Path, "/admin/") {
 		target.RawQuery = r.URL.Query().Encode()
-	} else if target.Path == "/api/state" {
+	} else if target.Path == "/api/state" || target.Path == "/api/domain-blocks" {
 		if client := r.URL.Query().Get("client"); client != "" {
 			target.RawQuery = url.Values{"client": {client}}.Encode()
 		}

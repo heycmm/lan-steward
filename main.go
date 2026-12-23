@@ -158,6 +158,9 @@ func start(ctx context.Context, c settings, mode string) error {
 		if s.router != nil {
 			defer s.router.reader.Close()
 		}
+		if err := s.loadDomainBlocks(); err != nil {
+			return err
+		}
 	}
 	if s.demo || s.preview {
 		s.sample()
