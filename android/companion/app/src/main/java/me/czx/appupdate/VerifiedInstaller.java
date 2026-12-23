@@ -73,11 +73,19 @@ public final class VerifiedInstaller {
     public static long installedVersionCode(Context c) throws IOException {return version(installed(c));}
     public static String installedSigner(Context c) throws IOException {return signer(installed(c));}
 
+    /** Use the system's canonical app-cache root; do not follow links below that root. */
+    public static File updateCacheDirectory(Context c) throws IOException {
+        File dir = new File(c.getCacheDir().getCanonicalFile(),"apk-updates");
+        if (!dir.equals(dir.getCanonicalFile()) || (dir.exists() && !dir.isDirectory()))
+            throw new InvalidUpdate("更新文件位置无效");
+        return dir;
+    }
+
     /** Hash bytes and compare package, version and signer against both installed app and manifest. Run off the UI thread. */
     public static VerifiedCandidate prepare(Context c, File download, long code, String name, String expectedSha, String expectedSigner) throws IOException {
         if (download == null || !validSha(expectedSha) || !validSha(expectedSigner) || name == null || name.isEmpty())
             throw new InvalidUpdate("更新清单不完整");
-        File dir = new File(c.getCacheDir().getCanonicalFile(),"apk-updates");
+        File dir = updateCacheDirectory(c);
         File apk = new File(dir,expectedSha.toLowerCase(Locale.ROOT)+".apk");
         if (!apk.equals(apk.getCanonicalFile()) || !apk.equals(download.getAbsoluteFile()) || !apk.isFile() || apk.length()==0) throw new InvalidUpdate("更新文件位置无效");
         MessageDigest hash=sha(); byte[] buf=new byte[65536];
