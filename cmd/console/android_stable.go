@@ -98,7 +98,7 @@ func openStableRegular(dir, name string, max int64) (*os.File, int64, error) {
 	if err != nil || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > max {
 		return nil, 0, invalidStableRelease
 	}
-	f, err := os.OpenInRoot(dir, name)
+	f, err := openStableLeaf(dir, name)
 	if err != nil {
 		return nil, 0, invalidStableRelease
 	}

@@ -16,12 +16,21 @@ RUN npm run build && mkdir /licenses && for p in react react-dom scheduler lucid
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS modules
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download golang.org/x/crypto && mkdir /licenses && cp "$(go env GOROOT)/LICENSE" /licenses/go && cp "$(go list -m -f '{{.Dir}}' golang.org/x/crypto)/LICENSE" /licenses/crypto
+RUN go mod download golang.org/x/crypto golang.org/x/sys && mkdir /licenses && cp "$(go env GOROOT)/LICENSE" /licenses/go && cp "$(go list -m -f '{{.Dir}}' golang.org/x/crypto)/LICENSE" /licenses/crypto && cp "$(go list -m -f '{{.Dir}}' golang.org/x/sys)/LICENSE" /licenses/sys
 
 FROM modules AS build
 COPY cmd/console ./cmd/console
 ENV CGO_ENABLED=0
-RUN go test -count=1 ./cmd/console && go vet ./cmd/console
+RUN go test -count=1 ./cmd/console && go vet ./cmd/console && go test -c -o /tmp/console-tests ./cmd/console
+# Prove the exact Linux permission boundary used by the signed publisher.
+RUN set -eu; mkdir /tmp/stable-fixture; printf 'root-owned publication fixture' >/tmp/stable-fixture/payload; \
+    sha="$(sha256sum /tmp/stable-fixture/payload | cut -d ' ' -f1)"; size="$(wc -c </tmp/stable-fixture/payload | tr -d ' ')"; \
+    mv /tmp/stable-fixture/payload "/tmp/stable-fixture/$sha.apk"; \
+    printf '{"schemaVersion":1,"packageName":"me.czx.ikuainexus","channel":"stable","versionCode":13,"versionName":"2.1.1","apkSize":%s,"apkSha256":"%s","signerSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","apkFile":"%s.apk","releaseNotes":"fixture"}' "$size" "$sha" "$sha" >/tmp/stable-fixture/latest.json; \
+    chmod 644 /tmp/stable-fixture/*; chmod 711 /tmp/stable-fixture
+USER 10001:10001
+RUN STEWARD_TEST_PUBLISHED_DIR=/tmp/stable-fixture /tmp/console-tests -test.v -test.run 'TestStableAndroid(SearchOnlyDirectory|PublishedDirectoryUID)$' -test.count=1
+USER root
 ARG TARGETOS
 ARG TARGETARCH
 RUN GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o /out/console ./cmd/console
