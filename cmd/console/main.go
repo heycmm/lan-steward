@@ -29,13 +29,15 @@ func runConsole(ctx context.Context) error {
 		return errors.New("cannot read bcrypt password file")
 	}
 	ui, err := newConsole(consoleConfig{
-		user:      os.Getenv("STEWARD_ADMIN_USER"),
-		origin:    os.Getenv("STEWARD_ORIGIN"),
-		cidr:      os.Getenv("STEWARD_ADMIN_CIDR"),
-		vpnIP:     os.Getenv("STEWARD_ADMIN_VPN_IP"),
-		relayPort: os.Getenv("STEWARD_CONSOLE_PORT"),
-		hash:      bytes.TrimSpace(hash),
-		sessions:  "/sessions", site: "/site", downloads: "/downloads", socket: "/run/console/steward.sock",
+		user:         os.Getenv("STEWARD_ADMIN_USER"),
+		origin:       os.Getenv("STEWARD_ORIGIN"),
+		cidr:         os.Getenv("STEWARD_ADMIN_CIDR"),
+		vpnIP:        os.Getenv("STEWARD_ADMIN_VPN_IP"),
+		relayPort:    os.Getenv("STEWARD_CONSOLE_PORT"),
+		hash:         bytes.TrimSpace(hash),
+		stableDir:    os.Getenv("STEWARD_ANDROID_STABLE_DIR"),
+		stableSigner: os.Getenv("STEWARD_ANDROID_STABLE_SIGNER_SHA256"),
+		sessions:     "/sessions", site: "/site", downloads: "/downloads", socket: "/run/console/steward.sock",
 	})
 	if err != nil {
 		return err
