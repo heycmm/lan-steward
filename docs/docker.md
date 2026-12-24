@@ -66,6 +66,25 @@ steward_gateway -f compose.console.yaml up -d --build --no-deps --wait admin
 
 [compose.console.yaml](../compose.console.yaml) 支持只读清单、日志和安卓下载目录。清单仅供核对，不会把新设备自动加入监管。若有自行构建并签名的内网安装包，将其命名为 `lan-steward.apk` 放入下载目录，登录后访问 `/#android`。可附带 `lan-steward.json`，其中的 `version` 为三段版本号，`size` 为字节数，`sha256` 为小写十六进制，`notes` 最多六条。提供元数据时，大小或摘要不符会暂停下载。
 
+如果已经使用可信的私有安卓发行器，可给管理页配置单独的只读发布目录，让现有登录后的下载安装包自动跟随 `latest.json`，避免独立保存旧安装包。在额外 Compose 叠加文件中，只挂载对应 LAN Steward 包的 `stable` 发布目录，而不要挂载发行审批、其他应用、签名密钥或整个发行存储：
+
+```yaml
+services:
+  admin:
+    environment:
+      STEWARD_ANDROID_STABLE_DIR: /published-android
+      STEWARD_ANDROID_STABLE_SIGNER_SHA256: "${LAN_ANDROID_SIGNER_SHA256:?Set the verified original certificate SHA-256}"
+    volumes:
+      - type: bind
+        source: ${LAN_ANDROID_STABLE_DIR:?Set only the LAN stable release directory}
+        target: /published-android
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+该目录必须由已核对 APK 包名、版本、签名及完整摘要的可信发行器原子发布。管理页严格核对 v1 清单的包名（`me.czx.ikuainexus`）、频道、原签 SHA-256、版本、尺寸、无路径的文件名及同一打开文件的完整摘要；下载通用包，仍走原认证入口。配置后清单或文件不完整、校验失败均暂停下载，不回退到旧安装包。不配置时保留原 `/downloads` 兼容模式。
+
 ### 部署包与镜像
 
 - **离线包**按宿主机架构选择 amd64 或 arm64。在含 `image.tar.gz` 的解压目录执行 `sh start.sh`，脚本会加载镜像并进入审阅模式。可用 `demo`、`review`、`gateway` 或 `ebpf` 参数。后两者需要 `gateway.env`。离线包的脚本不提供独立网关子命令。

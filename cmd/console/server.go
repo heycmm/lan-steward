@@ -27,6 +27,7 @@ const apkName = "lan-steward.apk"
 type consoleConfig struct {
 	origin, cidr, user, vpnIP, relayPort string
 	site, downloads, sessions, socket    string
+	stableDir, stableSigner              string
 	hash                                 []byte
 }
 
@@ -56,6 +57,9 @@ func lanPrefix(network netip.Prefix) bool {
 }
 
 func newConsole(cfg consoleConfig) (*consoleServer, error) {
+	if err := validateStableConfig(cfg.stableDir, cfg.stableSigner); err != nil {
+		return nil, err
+	}
 	u, err := url.Parse(cfg.origin)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || cfg.origin != u.Scheme+"://"+u.Host {
 		return nil, errors.New("STEWARD_ORIGIN requires an HTTP or HTTPS origin without a path")
@@ -152,7 +156,7 @@ func (s *consoleServer) session(w http.ResponseWriter, expiry int64) {
 		view.Username = s.cfg.user
 	}
 	info, err := os.Lstat(path.Join(s.cfg.downloads, apkName))
-	view.Download = err == nil && info.Mode().IsRegular()
+	view.Download = s.cfg.stableDir != "" || (err == nil && info.Mode().IsRegular())
 	authJSON(w, http.StatusOK, view)
 }
 

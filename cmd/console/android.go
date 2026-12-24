@@ -53,6 +53,16 @@ func inspectPackage(dir string, apk *os.File, size int64) (androidRelease, error
 }
 
 func (s *consoleServer) android(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.stableDir != "" {
+		f, release, err := openStableAPK(s.cfg.stableDir, s.cfg.stableSigner)
+		if err != nil {
+			reject(w, 503, "正式安卓安装包暂不可用，请核对私有发布清单")
+			return
+		}
+		defer f.Close()
+		serveAndroid(w, r, f, release)
+		return
+	}
 	f, err := os.OpenInRoot(s.cfg.downloads, apkName)
 	if err != nil {
 		http.NotFound(w, r)
@@ -69,6 +79,10 @@ func (s *consoleServer) android(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "安卓安装包校验失败，请在 NAS 上核对发布文件")
 		return
 	}
+	serveAndroid(w, r, f, release)
+}
+
+func serveAndroid(w http.ResponseWriter, r *http.Request, f *os.File, release androidRelease) {
 	if r.URL.Path == "/admin/android" {
 		authJSON(w, 200, release)
 		return
