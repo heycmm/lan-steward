@@ -229,3 +229,86 @@
   .lsq .lsq-session dl div { display:flex; align-items:center; justify-content:space-between; gap:3px; flex-wrap:wrap; }
   .lsq .lsq-session dd { font-size:16px; }
 }
+
+/* Shared today / quota cards: identity, scope, time and state are the only default content. */
+.lsq .compact-policy-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr)); gap:14px; align-items:start;
+}
+.lsq .compact-policy-grid .compact-policy { margin:0; padding:16px; min-width:0; border-radius:16px; }
+.lsq .compact-face { display:grid; gap:5px; min-width:0; touch-action:pan-y; -webkit-touch-callout:none; user-select:none; }
+.lsq .compact-card-head,.lsq .compact-actions,.lsq .compact-status,.lsq .compact-links {
+  display:flex; align-items:center; gap:7px; min-width:0;
+}
+.lsq .compact-card-head,.lsq .compact-links { justify-content:space-between; }
+.lsq .compact-actions { flex:0 0 auto; }
+.lsq .compact-card-head .compact-identity,.lsq .compact-more,
+.lsq button.compact-scope,.lsq button.compact-metrics,.lsq button.compact-text,.lsq .compact-status button {
+  padding:0; border:0; background:transparent; min-height:36px; border-radius:8px; text-align:left;
+}
+.lsq .compact-card-head .compact-identity { flex:1 1 auto; min-width:0; justify-content:flex-start; gap:8px; }
+.lsq .compact-name { font-size:clamp(16px,4.5vw,19px); font-weight:660; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lsq .compact-device-icon { display:grid; place-items:center; width:32px; height:32px; border-radius:10px; background:var(--lsq-tint); color:var(--brand); flex:none; }
+.lsq .compact-more { width:38px; color:var(--muted); }
+.lsq .compact-ordinal { white-space:nowrap; }
+.lsq button.compact-scope { justify-content:flex-start; width:fit-content; max-width:100%; color:var(--brand); font-weight:550; overflow-wrap:anywhere; }
+.lsq button.compact-scope svg { margin-left:2px; }
+.lsq button.compact-metrics { position:relative; display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-start; width:100%; gap:10px; }
+.lsq .compact-ring { width:62px; height:62px; flex:none; display:grid; place-items:center; border-radius:50%;
+  background:conic-gradient(var(--brand) var(--used),var(--tint) 0); padding:5px; }
+.lsq .compact-ring b { display:grid; place-items:center; font-size:14px; width:100%; height:100%; border-radius:50%; background:var(--panel); font-weight:620; }
+.lsq .compact-time { display:grid; flex:1 1 120px; min-width:0; gap:1px; }
+.lsq .compact-time strong { display:block; font-size:clamp(23px,6vw,30px); font-weight:670; letter-spacing:-.035em; line-height:1.18; overflow-wrap:anywhere; }
+.lsq .compact-time small { white-space:normal; }
+.lsq .compact-progress { display:none; flex-basis:100%; height:4px; border-radius:999px; background:linear-gradient(to right,var(--brand) var(--used),var(--tint) var(--used)); }
+.lsq .compact-time-arrow { color:var(--muted); margin-left:auto; }
+.lsq .compact-status { flex-wrap:wrap; justify-content:flex-start; }
+.lsq .compact-status button.lsq-state { background:var(--surface); padding:4px 8px; min-height:31px; line-height:1.35; }
+.lsq .compact-status button.lsq-state.lsq-good { background:color-mix(in srgb,var(--good) 10%, var(--panel)); color:var(--good); }
+.lsq .compact-status button.lsq-state.lsq-warning { background:color-mix(in srgb,var(--warn) 10%,var(--panel)); color:var(--warn); }
+.lsq .compact-status small { white-space:normal; }
+.lsq .compact-links { flex-wrap:wrap; border-top:1px solid var(--border); margin-top:4px; }
+.lsq .compact-links .compact-text,.lsq .compact-addresses .compact-text { display:inline-flex; align-items:center; gap:4px; color:var(--brand); font-size:13px; font-weight:550; min-height:34px; }
+.lsq .compact-evidence { display:grid; gap:12px; border-top:1px solid var(--border); padding-top:14px; min-width:0; }
+.lsq .compact-addresses { display:grid; gap:4px; overflow-wrap:anywhere; }
+.lsq .compact-evidence .lsq-bars { grid-auto-flow:row; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); }
+.lsq .compact-evidence .lsq-bars b { white-space:normal; font-size:20px; }
+.lsq .compact-dialog { max-height:min(85dvh,740px); }
+.lsq.lsq-modal.compact-dialog:not(:has(.lsq-tabs)) { width:min(520px,calc(100vw - 28px)); }
+.lsq .compact-menu { display:grid; gap:7px; }
+.lsq .compact-menu>*+* { margin:0; }
+.lsq .compact-menu button,.lsq .compact-menu-link { display:flex; justify-content:flex-start; align-items:center; gap:9px; min-height:44px; padding:9px 11px; border:1px solid var(--border); border-radius:10px; color:var(--ink); background:var(--panel); text-decoration:none; }
+.lsq .compact-menu-link svg:last-child { margin-left:auto; }
+.lsq .compact-menu hr { border:0; border-top:1px solid var(--border); width:100%; margin:4px 0; }
+.lsq .compact-menu small { overflow-wrap:anywhere; }
+.lsq .scope-list { display:grid; gap:9px; min-width:0; }
+.lsq .scope-list ul { list-style:none; margin:0; padding:0; min-width:0; }
+.lsq .scope-list li { display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid var(--border); min-height:43px; padding:8px 0; overflow-wrap:anywhere; }
+.lsq .scope-list li div { min-width:0; }
+.lsq .scope-list li b { font-weight:550; font-size:14px; }
+.lsq .scope-list li small { flex:0 1 auto; min-width:0; }
+.compact-disclosure>summary { display:flex; justify-content:space-between; align-items:center; gap:8px; cursor:pointer; color:var(--brand); min-height:38px; list-style:none; font-weight:550; }
+.compact-disclosure>summary::-webkit-details-marker { display:none; }
+.compact-disclosure[open]>summary svg { transform:rotate(180deg); }
+.compact-disclosure[open]>summary { margin-bottom:8px; }
+.compact-disclosure>summary + p { margin:7px 0; }
+@media (max-width:600px) {
+  .lsq .compact-policy-grid { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .lsq .compact-policy-grid .compact-policy { padding:13px; }
+  .lsq .compact-device-icon { width:28px; height:28px; }
+  .lsq .compact-card-head .compact-identity,.lsq .compact-more,.lsq button.compact-scope,.lsq .compact-links .compact-text { min-height:39px; }
+  .lsq .compact-ring { width:57px; height:57px; }
+}
+@media (max-width:345px) {
+  .lsq .compact-device-icon { display:none; }
+  .lsq .compact-card-head { gap:4px; }
+  .lsq .compact-ring { display:none; }
+  .lsq .compact-progress { display:block; }
+}
+.lsq .compact-meter { margin:7px 0 2px; }
+.lsq .compact-meter-detail { margin-bottom:9px; }
+.lsq .compact-meter-detail>summary { min-height:34px; font-size:13px; }
+@media(max-width:600px) {
+  .lsq .compact-policy-grid .compact-policy { padding:11px 13px; }
+  .lsq .compact-face { gap:2px; }
+  .lsq .compact-time { gap:0; }
+}

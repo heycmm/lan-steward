@@ -60,6 +60,19 @@ sh tests/gateway.sh lan-steward:local
 
 流量实验使用无外部网卡的临时容器和合成数据。只运行表中的入口，切勿在宿主机直接执行 `*-lab.sh`。常规网关在实验中无法连接外部订阅源，会使用内置签名快照。支持 eBPF 和相应权限的宿主机还可运行 `STEWARD_METER=ebpf sh tests/gateway.sh lan-steward:local`，跨网段 VPN 用例仅支持 packet。
 
+## 管理页浏览器验收
+
+使用既有 Node 工具链构建，运行安装了 Python Playwright 与 Chromium 的环境中的合成测试；可用 `CHROMIUM_PATH` 指定已安装的 Chrome/Chromium。测试仅访问随机回环端口上的编译产物，拦截 API 并拒绝所有写入，不用真实设备、账号或网关。
+
+```sh
+cd frontend
+npm ci --no-audit --no-fund
+npm run build
+python3 tests/compact-console.py
+```
+
+覆盖 320、360 和 1280 像素布局、应用搜索、触摸长按和鼠标右键、键盘菜单、配额精确链接、编辑/删除确认、冲突、观察模式与网站独立安装包入口。
+
 ## 许可与分发
 
 项目代码采用 [MIT](../LICENSE) 许可。[eBPF 过滤程序](../meter/count.bpf.c) 使用 [GPL-2.0-only](../meter/COPYING)。动态链接的 nDPI 5.0 使用 LGPLv3，源码来源、摘要、构建步骤和镜像内许可证路径见 [Dockerfile](../Dockerfile)。签名规则中选用的 V2Fly 社区域名条目适用其[单独许可](../LICENSE-V2FLY)。

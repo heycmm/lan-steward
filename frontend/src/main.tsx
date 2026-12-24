@@ -7,23 +7,23 @@ import {Android,useAndroidRelease} from './Android'
 import {Login,Brand,type Session} from './Login'
 import {Overview,Devices,total,type State,type Snapshot,type Inventory} from './Overview'
 import {Library} from './Library'
-import {NativeScope,Quotas} from './Quotas'
-import {DeviceTarget,deviceLink} from './DeviceTarget'
+import {NativeScope,Quotas,policyOrdinals} from './Quotas'
+import {DeviceTarget,policyLink} from './DeviceTarget'
 import {Maintenance} from './Maintenance'
 import {DomainBlocks} from './DomainBlocks'
 
 const allLinks=[
-  {id:'overview',name:'网络概览',short:'概览',icon:LayoutDashboard},
+  {id:'overview',name:'今日',short:'今日',icon:LayoutDashboard},
   {id:'devices',name:'设备管理',short:'设备',icon:MonitorSmartphone},
   {id:'quotas',name:'使用配额',short:'配额',icon:Timer},
   {id:'library',name:'应用规则库',short:'应用',icon:BookOpen},
   {id:'tools',name:'策略与更新',short:'策略',icon:Settings2},
   {id:'logs',name:'运行日志',short:'日志',icon:FileClock},
 ]
-function readRoute():{page:string;target:string}{
+function readRoute():{page:string;target:string;policy:string}{
   const [page,query]=location.hash.slice(1).split('?',2)
-  const target=new URLSearchParams(query).get('client')||''
-  return {page:page||'overview',target}
+  const params=new URLSearchParams(query)
+  return {page:page||'overview',target:params.get('client')||'',policy:params.get('policy')||''}
 }
 type Data={state:State;quota:Snapshot;devices:Device[];inventory:Inventory;stamp:number;last:number}
 
@@ -47,19 +47,25 @@ async function snapshot(page:string,ip:string,prev:Data|undefined):Promise<Data>
 
 function RuleLibrary({devices,client,quota,notify}:{devices:Device[];client:string;quota:Snapshot;notify:Notify}){
   const rows=quota.policies.filter(item=>item.native&&(!client||item.policy.clients.includes(client)))
+  const ordinals=policyOrdinals(quota.policies)
+  const domainDevices=new Set<string>()
   return <div className="stack">
-    <header className="heading"><div><h1>应用规则库</h1><p>按设备选择计时和拦截的应用，保存前可核对差异。</p></div></header>
+    <header className="heading"><h1>应用规则库</h1></header>
     {!!client&&<DeviceTarget page="library" devices={devices} client={client}/>}
     {!rows.length&&<p role="status">尚未读取到绑定规则，请刷新核对。</p>}
     {rows.map(({policy,native,conflict})=>{
       const ip=policy.clients[0]
       const device=devices.find(d=>d.ip===ip)
+      const showDomains=!conflict&&!domainDevices.has(ip)
+      if(showDomains)domainDevices.add(ip)
       return <section key={policy.id} className="panel lsq">
-        <div className="between"><h2>{device?.name||ip}</h2><a href={deviceLink('quotas',ip)}>时间设置<ChevronRight size={16}/></a></div>
-        <p className="hint">{device?.name&&ip+' · '}{device?.mac&&device.mac+' · '}{policy.enabled?'配额已启用':'配额已停用'}</p>
-        {native&&<NativeScope native={native} target={{id:policy.id,client:ip,disabled:conflict}}/>}
-        {!conflict&&<DomainBlocks client={ip} notify={notify}/>}
+        <div className="between"><h2>{device?.name||ip}{ordinals.get(policy.id)&&<small>配额 {ordinals.get(policy.id)}</small>}</h2><a href={policyLink(ip,policy.id)}>时间设置<ChevronRight size={16}/></a></div>
         {conflict&&<p role="alert">设备归属冲突，请先核对 MAC 地址。</p>}
+        <details className="compact-disclosure"><summary>应用规则 #{native?.rule_id}<ChevronRight size={16}/></summary>
+          <p className="hint">{device?.name&&ip+' · '}{device?.mac&&device.mac+' · '}{policy.enabled?'配额已启用':'配额已停用'}</p>
+          {native&&<NativeScope native={native} target={{id:policy.id,client:ip,disabled:conflict}}/>}
+        </details>
+        {showDomains&&<details className="compact-disclosure"><summary>设备域名策略<ChevronRight size={16}/></summary><DomainBlocks client={ip} notify={notify}/></details>}
       </section>
     })}
   </div>
@@ -85,7 +91,7 @@ function Logs(){
 }
 
 function Console({session,signOut,notify}:{session:Session;signOut:()=>void;notify:Notify}){
-  const [{page,target},go]=useState(readRoute),[error,fail]=useState('')
+  const [{page,target,policy},go]=useState(readRoute),[error,fail]=useState('')
   const overviewIP=page==='overview'?target:''
   const [data,setData]=useState<Data>(),[counter,refresh]=useState(0)
   const [dark,theme]=useState(()=>document.documentElement.dataset.mode==='dark')
@@ -125,7 +131,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
   const managed=data?.devices.filter(d=>d.managed)??[]
   const missing=!!target && !managed.some(d=>d.ip===target)
   const actionIP=target || (managed.length===1?managed[0].ip:'')
-  const overviewClient=overviewIP || managed[0]?.ip
+  const overviewClient=overviewIP
   const nativeClients=data?.state.native_clients??data?.quota.policies.filter(item=>item.native).flatMap(item=>item.policy.clients)??[]
   const native=nativeClients.includes(actionIP)
   const nativeLibrary=native||(!actionIP&&managed.length>0&&managed.every(d=>nativeClients.includes(d.ip)))
@@ -164,11 +170,11 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
             <small>请先确认手机连接家庭 Wi-Fi 后的 IPv4 地址，加入观察名单后再切换网关。</small>
           </section>:page==='devices'?<Devices observeOnly={observe} nativeClients={nativeClients} lanAccess={data.state.lan_access===true} devices={data.devices} captured={data.inventory.captured} notify={notify} refresh={reload}/>
           :missing?<div role="alert">此设备已不在网关受管名单中。<a href="#devices">返回设备列表</a></div>
-          :page==='quotas'||(observe&&(page==='library'||page==='tools'))?<Quotas nativeClients={nativeClients} key={target} lanAccess={data.state.lan_access===true} devices={data.devices} initialClient={target} notify={notify}/>
+          :page==='quotas'||(observe&&(page==='library'||page==='tools'))?<Quotas nativeClients={nativeClients} key={target+'|'+policy} initialPolicy={policy} lanAccess={data.state.lan_access===true} devices={data.devices} initialClient={target} notify={notify}/>
           :page==='library'&&nativeLibrary?<RuleLibrary devices={managed} client={actionIP} quota={data.quota} notify={notify}/>
           :page==='library'?<Library key={actionIP} devices={managed} client={actionIP} notify={notify} onChange={reload}/>
           :page==='tools'?<div className="stack"><h1>策略与更新</h1><Maintenance native={native} devices={managed} client={actionIP} notify={notify}/></div>
-          :data.state.client===overviewClient?<Overview state={data.state} quota={data.quota} devices={managed} gateway={data.inventory.gateway} stamp={data.stamp}/>
+          :(!overviewClient||data.state.client===overviewClient)?<Overview state={data.state} quota={data.quota} devices={managed} gateway={data.inventory.gateway} stamp={data.stamp} selectedClient={target}/>
           :!error&&<p role="status">正在读取设备概览…</p>}
         </>:!error&&<p role="status">正在读取网关…</p>}
       </main>
