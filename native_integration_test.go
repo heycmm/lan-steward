@@ -64,13 +64,13 @@ func TestNativePendingIsolation(t *testing.T) {
 	}{
 		{"save", duplicate}, {"delete", bound}, {"save", moved}, {"save", changed},
 	} {
-		if s.saveEdit(edit.action, edit.policy, 0) == nil {
+		if s.commitEdit(quotaChange{action: edit.action, policy: edit.policy, until: 0}) == nil {
 			t.Fatal("accepted a duplicate client, deletion or retargeting of the native binding")
 		}
 	}
 	// A valid local edit must preserve both the in-memory and durable native state.
 	local.DailySeconds++
-	if err := s.saveEdit("save", local, 0); err != nil {
+	if err := s.commitEdit(quotaChange{action: "save", policy: local, until: 0}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(quotaFile)
@@ -154,7 +154,7 @@ func TestNativeOnlyBindings(t *testing.T) {
 	if s.usageView().Healthy {
 		t.Fatal("one confirmed binding hid another unverified rule")
 	}
-	if err := s.saveEdit("resume", p, until); err == nil {
+	if err := s.commitEdit(quotaChange{action: "resume", policy: p, until: until}); err == nil {
 		t.Fatal("another timer confirmed the break")
 	}
 	one.view.Confirmed, one.view.Enabled, two.view.Enabled = true, true, false
@@ -166,11 +166,11 @@ func TestNativeOnlyBindings(t *testing.T) {
 	if !view[0].Confirmed || view[1].Confirmed || view[0].Native == nil || view[1].Native == nil || view[0].Native.RuleID != first.Rule.ID || view[1].Native.RuleID != second.Rule.ID {
 		t.Fatal("rule readbacks crossed native device boundaries")
 	}
-	if err := s.saveEdit("resume", p, until); err != nil {
+	if err := s.commitEdit(quotaChange{action: "resume", policy: p, until: until}); err != nil {
 		t.Fatal(err)
 	}
 	other.Enabled = false
-	if err := s.saveEdit("save", other, 0); err != nil {
+	if err := s.commitEdit(quotaChange{action: "save", policy: other, until: 0}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.initQuotas(); err != nil {

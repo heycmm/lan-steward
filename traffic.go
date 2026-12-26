@@ -202,9 +202,9 @@ func billActivityWindow(item allowance, o observed, now, seconds int64, prev act
 	}
 	live := recordActivity(prev, before, item, now, bytes, apps)
 	if p.VideoApp != "" {
-		return settlePlayback(item, before, prev, live, now, o)
+		item, live = settlePlayback(item, before, prev, live, now, o)
 	}
-	return item, live
+	return earnTraffic(item, before, o, now, seconds), live
 }
 
 func scopeOf(items []allowance, now int64) (map[appKey]bool, map[appKey]bool) {
@@ -252,7 +252,10 @@ func (s *service) destinations(items []allowance, now int64) ([]meter.Pair, []le
 		if a.State.Pending {
 			until = max(until, now+a.Policy.RestSeconds+5)
 		}
-		if a.Policy.DailySeconds > 0 && a.State.Used >= a.Policy.DailySeconds {
+		if blocked, boundary := quota.Schedule(a.Policy, now); blocked {
+			until = max(until, boundary)
+		}
+		if a.Policy.DailySeconds > 0 && a.State.Used >= quota.Limits(a.Policy, a.State).Daily {
 			until = max(until, ((now+28800)/86400+1)*86400-28800)
 		}
 		if until > now {

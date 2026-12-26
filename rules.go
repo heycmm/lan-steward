@@ -91,6 +91,7 @@ type hostFamily struct {
 }
 
 type index struct {
+	nativeMembers map[string][]string
 	localNames    map[string]bool
 	families      map[string]hostFamily
 	version       string
@@ -179,6 +180,17 @@ func compile(s snapshot, hosts map[string]string) (*index, error) {
 	}
 	for _, domains := range idx.domains {
 		slices.Sort(domains)
+	}
+	idx.nativeMembers = make(map[string][]string)
+	for _, app := range s.Entries {
+		if idx.localNames[app.Name] {
+			continue
+		}
+		for _, label := range []string{app.Category, app.Subcategory} {
+			if label != "" {
+				idx.nativeMembers[label] = append(idx.nativeMembers[label], app.Name)
+			}
+		}
 	}
 	idx.names = byName
 	idx.groups = map[string][]string{"": {}}

@@ -197,6 +197,23 @@ func (s *service) ruleScope(w http.ResponseWriter, r *http.Request) {
 		send(w, current.scopeRequest)
 		return
 	}
+	q := s.usage
+	q.mu.Lock()
+	policy := q.items[n.position(q)].Policy
+	q.mu.Unlock()
+	if policy.Plan != nil && len(policy.Plan.Rules) > 0 {
+		labels := slices.Clone(input.Protocols)
+		for _, g := range groups {
+			labels = append(labels, g.Members...)
+		}
+		s.mu.Lock()
+		idx := s.index
+		s.mu.Unlock()
+		if err := validateRewardApps(policy, nativeRewardApps(labels, idx)); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+	}
 	edit, err := ikuai.PrepareRuleEdit(ctx, s.router.cfg, n.Rule, n.Groups, input.Protocols, groups)
 	if err != nil || edit.Enabled != current.Blocking {
 		scopeFailure(w, n.Rule.ID, err, "写入前核对失败，未修改。请重新读取爱快规则。")

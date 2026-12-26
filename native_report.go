@@ -113,7 +113,9 @@ func reportSample(item allowance, d usage.Delta, now int64, prev activity, w rep
 		apps[i].Source = "ikuai"
 	}
 	seconds := w.estimate(matched, all, p.ThresholdBPS)
-	item.State, view.LastBatchSeconds = quota.SettleReport(p, item.State, now, seconds)
+	item.State, _ = quota.SettleReport(p, item.State, now, seconds)
+	item = earnReport(item, before, d, w, now, all, seconds)
+	view.LastBatchSeconds = max(0, item.State.Used-before.Used)
 	view.LastBatchAt = now
 	view.BatchStatus = "已按受管应用流量占比估算"
 	if matched == 0 {

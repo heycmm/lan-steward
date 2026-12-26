@@ -171,6 +171,13 @@ func (r localRun) sample(plan localPlan, item allowance, o observed, at int64, p
 	} else {
 		item.State = quota.Sample(p, before, at, 0, valid)
 		item.State, _ = quota.SettleSession(p, item.State, at, added)
+		if earning(item, before, at) && err == nil {
+			ids := make(map[string][]int64)
+			for i, app := range p.Apps {
+				ids[app] = []int64{int64(i + 1)}
+			}
+			item, err = r.earn(item, before, at, ids)
+		}
 		live = recordActivity(prev, before, item, at, bytes, apps)
 	}
 	r.view.ChargedSeconds += max(0, item.State.Used-before.Used)

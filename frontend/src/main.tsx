@@ -1,8 +1,9 @@
 import {useEffect,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {BookOpen,ChevronRight,Ellipsis,FileClock,LayoutDashboard,LogOut,Moon,MonitorSmartphone,RefreshCw,Settings2,Smartphone,Sun,Timer,X} from 'lucide-react'
+import {Gift,BookOpen,ChevronRight,Ellipsis,FileClock,LayoutDashboard,LogOut,Moon,MonitorSmartphone,RefreshCw,Settings2,Smartphone,Sun,Timer,X} from 'lucide-react'
 import './style.css'
 import {message,post,request,type Device,type Notify} from './shared'
+import {Rewards} from './Rewards'
 import {Android,useAndroidRelease} from './Android'
 import {Login,Brand,type Session} from './Login'
 import {Overview,Devices,total,type State,type Snapshot,type Inventory} from './Overview'
@@ -16,6 +17,7 @@ const allLinks=[
   {id:'overview',name:'今日',short:'今日',icon:LayoutDashboard},
   {id:'devices',name:'设备管理',short:'设备',icon:MonitorSmartphone},
   {id:'quotas',name:'使用配额',short:'配额',icon:Timer},
+  {id:'rewards',name:'时段与奖励',short:'奖励',icon:Gift},
   {id:'library',name:'应用规则库',short:'应用',icon:BookOpen},
   {id:'tools',name:'策略与更新',short:'策略',icon:Settings2},
   {id:'logs',name:'运行日志',short:'日志',icon:FileClock},
@@ -30,7 +32,7 @@ type Data={state:State;quota:Snapshot;devices:Device[];inventory:Inventory;stamp
 async function snapshot(page:string,ip:string,prev:Data|undefined):Promise<Data>{
   const [base,quota,inv]=await Promise.all([
     request<State>('/api/state'),
-    page==='overview'||page==='library'||!prev?request<Snapshot>('/api/quotas'):prev.quota,
+    page==='overview'||page==='library'||page==='rewards'||!prev?request<Snapshot>('/api/quotas'):prev.quota,
     request<Inventory>('/admin/devices')
   ])
   const state=!ip||base.client===ip||!base.clients.includes(ip)?base:await request<State>('/api/state?client='+encodeURIComponent(ip))
@@ -107,7 +109,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
       if(document.hidden)return
       try{
         let next:Data
-        if(page==='overview'&&previous&&performance.now()-lastFull<10000&&lastFull>0){
+        if((page==='overview'||page==='rewards')&&previous&&performance.now()-lastFull<10000&&lastFull>0){
           const quota=await request<Snapshot>('/api/quotas')
           next={...previous,quota,stamp:performance.now()}
         }else{
@@ -116,7 +118,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
         }
         if(!stale){previous=next;setData(next);fail('')}
       }catch(e){if(!stale)fail(message(e))}
-      finally{if(!stale)timer=window.setTimeout(load,page==='overview'?(previous?.quota.sample_seconds===1?1000:5000):15000)}
+      finally{if(!stale)timer=window.setTimeout(load,page==='rewards'?5000:page==='overview'?(previous?.quota.sample_seconds===1?1000:5000):15000)}
     }
     function visible(){if(!document.hidden)reload()}
     document.addEventListener('visibilitychange',visible)
@@ -136,9 +138,11 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
   const native=nativeClients.includes(actionIP)
   const nativeLibrary=native||(!actionIP&&managed.length>0&&managed.every(d=>nativeClients.includes(d.ip)))
   const observe=data?.quota.observe_only===true
-  const links=observe?allLinks.filter(link=>link.id!=='library'&&link.id!=='tools').map(link=>
+  const canPlan=!!data?.quota.time_plans&&!observe
+  const available=allLinks.filter(link=>link.id!=='rewards'||canPlan)
+  const links=observe?available.filter(link=>link.id!=='library'&&link.id!=='tools').map(link=>
     link.id==='quotas'?{...link,name:'网络观察',short:'观察'}:link
-  ):allLinks
+  ):available
   const extra=!links.slice(0,4).some(link=>link.id===page)
   const release=useAndroidRelease(session.download)
   const apk=session.download&&<a className="download" href="#android" aria-current={page==='android'?'page':undefined}><Smartphone size={19}/>{release.available?'更新安卓应用':'安卓应用'}{release.file?.version&&<small>{release.file.version}</small>}</a>
@@ -146,7 +150,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
   return <div className="app">
     <aside className="sidebar">
       <Brand/>
-      <nav aria-label="主菜单">{links.map(({id,name,icon:Icon},i)=><a key={id} className={i===4?'break':''} aria-current={page===id?'page':undefined} href={'#'+id}><Icon size={19}/>{name}</a>)}</nav>
+      <nav aria-label="主菜单">{links.map(({id,name,icon:Icon})=><a key={id} className={id==='library'||(observe&&id==='logs')?'break':''} aria-current={page===id?'page':undefined} href={'#'+id}><Icon size={19}/>{name}</a>)}</nav>
       <div className="account">{apk}<div><span>{session.username[0].toUpperCase()}</span><strong>{session.username}<small>管理员</small></strong>{logout}</div></div>
     </aside>
     <div className="main">
@@ -168,8 +172,9 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
             <p>当前没有指定设备。流量采集和应用计时已关闭，不会执行应用限制。</p>
             <p>测试网关 <b>{data.inventory.gateway}</b> · 下一跳 <b>{data.state.upstream}</b></p>
             <small>请先确认手机连接家庭 Wi-Fi 后的 IPv4 地址，加入观察名单后再切换网关。</small>
-          </section>:page==='devices'?<Devices observeOnly={observe} nativeClients={nativeClients} lanAccess={data.state.lan_access===true} devices={data.devices} captured={data.inventory.captured} notify={notify} refresh={reload}/>
+          </section>:page==='devices'?<Devices canPlan={canPlan} observeOnly={observe} nativeClients={nativeClients} lanAccess={data.state.lan_access===true} devices={data.devices} captured={data.inventory.captured} notify={notify} refresh={reload}/>
           :missing?<div role="alert">此设备已不在网关受管名单中。<a href="#devices">返回设备列表</a></div>
+          :page==='rewards'?<Rewards key={target+'|'+policy} plan={data.quota} devices={managed} client={target} initialId={policy} notify={notify} stale={!!error} onReadback={quota=>{setData({...data,quota,stamp:performance.now()});reload()}}/>
           :page==='quotas'||(observe&&(page==='library'||page==='tools'))?<Quotas nativeClients={nativeClients} key={target+'|'+policy} initialPolicy={policy} lanAccess={data.state.lan_access===true} devices={data.devices} initialClient={target} notify={notify}/>
           :page==='library'&&nativeLibrary?<RuleLibrary devices={managed} client={actionIP} quota={data.quota} notify={notify}/>
           :page==='library'?<Library key={actionIP} devices={managed} client={actionIP} notify={notify} onChange={reload}/>

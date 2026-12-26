@@ -104,7 +104,7 @@ func TestVideoGapSurvivesShortDNSLease(t *testing.T) {
 	q.mode, q.lan = "packet", netip.MustParsePrefix("192.0.2.9/24")
 	p := quota.Policy{Clients: []string{client}, Apps: []string{movie}, Enabled: true, Clock: quota.ClockTraffic,
 		ThresholdBPS: 10, DailySeconds: 3600, VideoApp: movie, VideoGapSeconds: 60}
-	if err := s.saveEdit("save", p, 0); err != nil {
+	if err := s.commitEdit(quotaChange{action: "save", policy: p, until: 0}); err != nil {
 		t.Fatal(err)
 	}
 	s.observe(client, host, netip.MustParseAddr(remote), 8)

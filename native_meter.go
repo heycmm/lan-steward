@@ -68,6 +68,13 @@ func (f nativeFrame) measure(plan nativePlan, current usage.Snapshot, at int64) 
 	case plan.enforces(p):
 		f.item.State = quota.Sample(p, before, at, 0, true)
 		f.item.State, _ = quota.SettleSession(p, f.item.State, at, added)
+		if earning(f.item, before, at) && err == nil {
+			ids := make(map[string][]int64)
+			for _, c := range delta.Matched {
+				ids[c.Name] = append(ids[c.Name], c.ID)
+			}
+			f.item, err = m.run.earn(f.item, before, at, ids)
+		}
 		f.live = recordActivity(f.live, before, f.item, at, 0, nil)
 		m.report.ReportWindowSeconds = 0
 	case plan.reportSeconds > 0 && p.Clock == quota.ClockTraffic:
