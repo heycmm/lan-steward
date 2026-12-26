@@ -45,14 +45,30 @@ export function TargetField({options,value,change}:{options:Target[];value:Targe
 }
 function RuleFields({rule:r,item,cap,today,change}:{rule:Rule;item:Item;cap:number;today:string;change:(r:Rule)=>void}){
   const apps=item.time_plan?.apps??[]
+  const [term,filter]=useState('')
+  const query=term.trim().toLocaleLowerCase()
+  const matches=query?apps.filter(name=>name.toLocaleLowerCase().includes(query)):apps
+  const quickPick=query!==''&&matches.length<=6
+  const choose=(app:string)=>{
+    change({...r,app})
+    filter('')
+  }
   return <div className="rw-form">
     <label className="rw-switch"><input type="checkbox" checked={r.enabled} onChange={e=>change({...r,enabled:e.currentTarget.checked})}/>启用自动奖励</label>
     <label>奖励名称<input value={r.title} maxLength={40} onChange={e=>change({...r,title:e.currentTarget.value})}/></label>
-    <label>视频应用<select value={r.app} onChange={e=>change({...r,app:e.currentTarget.value})}>
+    {apps.length>12&&<label>搜索视频应用
+      <input type="search" placeholder={'搜索 '+apps.length+' 个应用'} autoComplete="off" value={term} onChange={e=>filter(e.currentTarget.value)}/>
+      {query&&<small role="status">{matches.length?'找到 '+matches.length+' 个应用，请选择':'没有匹配的受管应用，请换个关键词'}</small>}
+      {quickPick&&r.app&&<small>当前选择 · {r.app}{!apps.includes(r.app)&&'（已移出）'}</small>}
+    </label>}
+    {quickPick?matches.length>0&&<div className="rw-chips" role="group" aria-label="匹配的应用">
+      {matches.map(name=><button type="button" key={name} aria-pressed={name===r.app} onClick={()=>choose(name)}>{name}</button>)}
+    </div>:
+    <label>视频应用<select value={r.app} onChange={e=>choose(e.currentTarget.value)}>
       <option value="">选择受管应用</option>
-      {r.app&&!apps.includes(r.app)&&<option value={r.app} disabled>{r.app}（已移出）</option>}
-      {apps.map(name=><option key={name}>{name}</option>)}
-    </select></label>
+      {r.app&&!matches.includes(r.app)&&<option value={r.app} disabled>{r.app}{apps.includes(r.app)?'（当前选择）':'（已移出）'}</option>}
+      {matches.map(name=><option key={name}>{name}</option>)}
+    </select></label>}
     <PeriodFields today={today} value={r.period} change={period=>change({...r,period})}/>
     <div className="rw-chips">
       <button type="button" aria-pressed={r.threshold_seconds===1} onClick={()=>change({...r,threshold_seconds:1})}>首次确认</button>
