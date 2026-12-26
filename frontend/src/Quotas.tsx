@@ -4,7 +4,7 @@ import { duration as elapsed, message as errorText, fmt, request, post, type Dev
 import { RulePicker, type RuleEntry, type RuleGroup } from "./RulePicker";
 import { RuleEditor } from "./RuleEditor";
 import {policyLink} from "./DeviceTarget";
-import {effectivePolicy, rewardLink, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
+import {effectivePolicy, rewardLink, sessionLeft, todaySeconds, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
 import "./quotas.css";
 
 type Props = {devices: Device[]; nativeClients:string[]; lanAccess:boolean; initialClient: string; initialPolicy?:string; notify: (message: string) => void};
@@ -72,7 +72,7 @@ export function trafficStatus(sample:TrafficSample,plan:Timing,now:number):strin
   if(charged===undefined)return "";
   if(!freshSample(plan,now) || sample.pending || sample.gap || sample.frozen || sample.rest_until ||
      !Number.isInteger(at) || at!==plan.last_sample || !Number.isInteger(charged) || charged<0 || charged>at)return "等待有效采样";
-  return charged===at?"本次采样计时":"流量未达标 · 暂停计时";
+  return charged===at?"计时中":"暂停计时";
 }
 
 export function currentActivity(sample:TrafficSample,activity:NetworkActivity|undefined,plan:Timing,now:number):NetworkActivity|undefined {
@@ -584,8 +584,10 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
   const first=devices.find(d=>d.ip===p.clients[0]);
   const preview=plan.mode==="preview";
   const running=p.enabled && !!s.deadline && !reason && p.clock==="elapsed";
-  const remaining=Math.max(0,running?s.deadline-now:p.session_seconds-s.session_used);
-  const dailyRemaining=Math.max(0,p.daily_seconds-s.used);
+  const remaining=observe?null:sessionLeft(item,now);
+  const totalUsed=todaySeconds(item,now);
+  const limit=!observe&&p.enabled&&p.daily_seconds>0&&totalUsed!==null?p.daily_seconds:0;
+  const dailyRemaining=limit&&totalUsed!==null?Math.max(0,limit-totalUsed):null;
   const stale=reason==="rest" && s.rest_until>0 && s.rest_until<=now;
   const applied=!!reason && !preview && !conflict && confirmed && !stale;
   const native=item.native;
@@ -605,6 +607,7 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
     s.gap?"采样中断，缺失时段不补计。":"";
   const [dialog,setDialog]=useState<"actions"|"scope"|null>(null);
   const [expanded,setExpanded]=useState(false);
+  const [samples,setSamples]=useState(false);
   const [copied,setCopied]=useState("");
   const held=useRef<{id:number;x:number;y:number;start:number}|null>(null);
   const suppress=useRef(0);
@@ -612,9 +615,10 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
   const direct=!!edit;
   const label=scopeLabel(p.apps,native);
   const href=policyLink(p.clients[0]||"",p.id);
-  const limit=observe?0:p.daily_seconds;
-  const totalUsed=Math.max(0,s.used);
-  const progress=limit>0?Math.min(100,Math.max(0,Math.round(totalUsed/limit*100))):0;
+  const progress=limit&&totalUsed!==null?Math.min(100,totalUsed/limit*100):0;
+  const reading=totalUsed===null?"待核对":elapsed(totalUsed);
+  const balance=dailyRemaining!==null?"全天剩余 "+elapsed(dailyRemaining):remaining!==null?"本段剩余 "+elapsed(remaining):"";
+  const metric=observe?"今日网络活跃":"今日已用";
   const cancelHold=()=>{held.current=null};
   function showActions(){cancelHold();setCopied("");setDialog("actions")}
   function pointerDown(e:ReactPointerEvent<HTMLDivElement>){
@@ -640,8 +644,8 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
     if(held.current||performance.now()<suppress.current)return;
     showActions();
   }
-  function details(){setDialog(null);setExpanded(value=>!value)}
-  function openDetails(){setDialog(null);setExpanded(true)}
+  function details(){setDialog(null);setExpanded(value=>!value);setSamples(false)}
+  function openDetails(){setDialog(null);setExpanded(true);setSamples(true)}
   async function copyAddresses(){
     const value=p.clients.join("\n");
     if(!value)return;
@@ -675,29 +679,28 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
           <button type="button" className="compact-more" onClick={showActions} aria-label={title+" · 更多操作"+(ordinal?" "+ordinal:"")}><Ellipsis size={22}/></button>
         </div>
       </header>
-      <button type="button" className="compact-scope" onClick={()=>{setDialog("scope");setCopied("")}}>
-        {observe?"共享观察 · ":"共享配额 · "}{label}<ChevronRight size={16}/>
-      </button>
-      <button type="button" className="compact-metrics" aria-label={title+" · 查看计时详情"} onClick={details} aria-expanded={expanded}>
-        {limit>0&&<span className="compact-ring" style={{"--used":progress+"%"} as import("react").CSSProperties} aria-hidden><b>{progress}%</b></span>}
-        <span className="compact-time"><small>{observe?"今日网络活跃":"今日已用"}</small><strong>{elapsed(totalUsed)}</strong>
-          {limit>0&&<small>剩余 {elapsed(dailyRemaining)}</small>}</span>
-        <ChevronRight className="compact-time-arrow" size={17}/>
-        {limit>0&&<span className="compact-progress" aria-hidden style={{"--used":progress+"%"} as import("react").CSSProperties}/>}
-      </button>
-      <div className="compact-status">
-        <button type="button" className={classState} onClick={details} aria-expanded={expanded}><ChevronRight size={14}/>{status}</button>
-        {!observe&&p.session_seconds>0&&<small>本段剩 {elapsed(remaining)}</small>}
+      <div className="compact-main">
+        <button type="button" className="compact-metrics" aria-label={title+" · 查看计时详情，"+metric+" "+reading+" "+balance} onClick={details} aria-expanded={expanded}>
+          {limit>0&&<span className="compact-ring" style={{"--used":progress+"%"} as import("react").CSSProperties} aria-hidden><b><Timer size={23}/></b></span>}
+          <span className="compact-time"><small>{metric}</small><strong>{reading}</strong>
+            {balance&&<small>{balance}</small>}</span>
+        </button>
+        <div className="compact-status">
+          <button type="button" className={classState} onClick={details} aria-expanded={expanded}>{status}<ChevronDown size={14}/></button>
+          {totalUsed!==null&&!!s.estimated_today&&<small>含估算</small>}
+          {!observe&&totalUsed!==null&&!!item.time_plan?.bonus_seconds&&<a className="compact-text compact-earned" href={rewardLink(item)} aria-label={"今日加时 +"+item.time_plan.bonus_seconds/60+" 分钟"}><Gift size={15} aria-hidden/>+{item.time_plan.bonus_seconds/60} 分钟</a>}
+        </div>
       </div>
       {(conflict||(!preview&&reason&&!confirmed))&&<p className="lsq-warning">{conflict?"地址归属冲突，待核对 MAC。":"限时规则等待下发。"}</p>}
-      {!observe&&!!item.time_plan?.bonus_seconds&&<a className="compact-text compact-earned" href={rewardLink(item)}><Gift size={15} aria-hidden/>今日加时 +{item.time_plan.bonus_seconds/60} 分钟<ChevronRight size={14}/></a>}
-      {!!s.estimated_today&&<small>今日含估算 {elapsed(s.estimated_today)}</small>}
       {native&&reason&&!preview&&<small className={!native.confirmed?"lsq-warning":""}>{ruleState(native)}</small>}
       {!native&&applied&&app_flows&&countDNSOnly(p.apps,item)>0&&<small className="lsq-warning">{countDNSOnly(p.apps,item)} 个应用仅 DNS</small>}
       <footer className="compact-links">
-        <button type="button" className="compact-text" aria-expanded={expanded} onClick={details}>{expanded?"收起详情":"状态与时间线"}<ChevronDown size={15}/></button>
+        <button type="button" className="compact-scope" aria-label={(observe?"共享观察 · ":"共享配额 · ")+label} onClick={()=>{setDialog("scope");setCopied("")}}>
+          {observe?"共享观察 · ":""}{label}<ChevronRight size={16}/>
+        </button>
+        {expanded&&<button type="button" className="compact-text" aria-expanded={expanded} onClick={details}>收起详情<ChevronDown size={15}/></button>}
         {direct?<button type="button" className="compact-text" data-action="edit" disabled={busy||conflict} onClick={edit}><Pencil size={14}/>{observe?"调整应用":native?"编辑时间":"编辑配额"}</button>:
-          <a href={href} className="compact-text">管理此{observe?"观察":"配额"}<ChevronRight size={15}/></a>}
+          <a href={href} className="compact-text" aria-label={observe?"管理此观察":"管理此配额"}>管理<ChevronRight size={15}/></a>}
       </footer>
     </div>
     {expanded&&<section className="compact-evidence" aria-label="计时与策略详情">
@@ -705,23 +708,28 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
       {native&&<NativeScope native={native} target={direct?{id:p.id,client:p.clients[0],disabled:busy||conflict}:undefined}/>}
       {applied&&app_flows&&<ScopeLink apps={p.apps} counts={app_flows} connections={item.app_connections} prefix="限制范围 · "/>}
       <div className="lsq-bars">
-      {p.session_seconds>0&&<div><small>本段剩余</small><b>{elapsed(remaining)}</b><progress aria-label="本段已用时长" value={Math.max(0,p.session_seconds-remaining)} max={p.session_seconds}/><small>共 {elapsed(p.session_seconds)}</small>
-        {!!s.estimated_session&&<small className="lsq-estimate">本段含估算 {elapsed(s.estimated_session)}</small>}</div>}
-      <div><small>{observe?"今日网络活跃":limit?"今日剩余":"今日已用"}</small><b>{elapsed(limit?dailyRemaining:totalUsed)}</b>
-        {limit>0&&<progress aria-label="今日活跃用时" value={totalUsed} max={limit}/>}
-        <small>{observe?"按匹配流量逐秒累计":limit?"已用 "+elapsed(totalUsed):"每日不限时"}</small></div></div>
-    {!native && plan.local_session_mode==="enforce" && !item.session && p.enabled && (p.video_app||p.clock==="elapsed") &&
-      <small>{p.video_app?"使用单应用连续观看估算":"使用固定倒计时"}，不启用会话扣时。</small>}
-    {!enforce&&p.video_app&&<p className="lsq-video-mode">连续观看估算 · {p.video_app} · 间隔不超过 {p.video_gap_seconds} 秒</p>}
-    <TrafficDetails item={item} plan={plan} now={now}/>
-    <SessionReport item={item} plan={plan} now={now}/>
-    {native&&<TrialReport native={native} now={now}/>}
-    {!observe&&<p>{p.session_seconds ? (p.clock==="elapsed"?"固定倒计时":enforce?"按会话估算":"按活跃时间")+" · 休息 "+p.rest_seconds/60+" 分钟":p.daily_seconds?"仅限每日总额":"仅按时段控制"}
-      {!enforce && (!item.activity || plan.sample_seconds!==1 || preview || plan.meter==="off") && " · 阈值 "+p.threshold_bps.toLocaleString("zh-CN")+" 字节/秒"}
-      {p.daily_seconds>0 && " · 每日 "+elapsed(p.daily_seconds)}
-      {running && remaining>0 && " · 预计 "+at(s.deadline)+" 开始休息"}
-      {reason==="rest" && s.rest_until>now && " · "+at(s.rest_until)+" 休息结束"}</p>}
-    {info && <p className={applied?"":"lsq-warning"}>{info}</p>}
+        {remaining!==null&&<div><small>本段剩余</small><b>{elapsed(remaining)}</b><progress aria-label="本段已用时长" value={p.session_seconds-remaining} max={p.session_seconds}/><small>共 {elapsed(p.session_seconds)}</small>
+          {!!s.estimated_session&&<small className="lsq-estimate">本段含估算 {elapsed(s.estimated_session)}</small>}</div>}
+        {totalUsed!==null&&<div><small>{dailyRemaining!==null?"今日剩余":metric}</small><b>{dailyRemaining!==null?elapsed(dailyRemaining):reading}</b>
+          {limit>0&&<progress aria-label="今日活跃用时" value={totalUsed} max={limit}/>}
+          {!!s.estimated_today&&<small className="lsq-estimate">今日含估算 {elapsed(s.estimated_today)}</small>}</div>}
+      </div>
+      {info && <p className={applied?"":"lsq-warning"}>{info}</p>}
+      <details className="compact-disclosure compact-samples" open={samples} onToggle={e=>setSamples(e.currentTarget.open)}>
+        <summary>会话与采样<ChevronDown size={16}/></summary>
+        {activity==="暂停计时"&&<small>本次流量未达计时阈值。</small>}
+        {!native && plan.local_session_mode==="enforce" && !item.session && p.enabled && (p.video_app||p.clock==="elapsed") &&
+          <small>{p.video_app?"使用单应用连续观看估算":"使用固定倒计时"}，不启用会话扣时。</small>}
+        {!enforce&&p.video_app&&<p className="lsq-video-mode">连续观看估算 · {p.video_app} · 间隔不超过 {p.video_gap_seconds} 秒</p>}
+        <TrafficDetails item={item} plan={plan} now={now}/>
+        <SessionReport item={item} plan={plan} now={now}/>
+        {native&&<TrialReport native={native} now={now}/>}
+        {!observe&&<p>{p.session_seconds ? (p.clock==="elapsed"?"固定倒计时":enforce?"按会话估算":"按活跃时间")+" · 休息 "+p.rest_seconds/60+" 分钟":p.daily_seconds?"仅限每日总额":"仅按时段控制"}
+          {!enforce && (!item.activity || plan.sample_seconds!==1 || preview || plan.meter==="off") && " · 阈值 "+p.threshold_bps.toLocaleString("zh-CN")+" 字节/秒"}
+          {p.daily_seconds>0 && " · 每日 "+elapsed(p.daily_seconds)}
+          {running && remaining!==null && remaining>0 && " · 预计 "+at(s.deadline)+" 开始休息"}
+          {reason==="rest" && s.rest_until>now && " · "+at(s.rest_until)+" 休息结束"}</p>}
+      </details>
     </section>}
     {dialog==="scope"&&<Modal title={title+" · 应用范围"} busy={false} close={()=>setDialog(null)} compact>
       <div className="lsq-body"><ScopeList apps={p.apps} native={native} counts={applied?app_flows:undefined} connections={item.app_connections}/></div>
@@ -957,11 +965,10 @@ export function Quotas({devices,initialClient,initialPolicy="",notify,lanAccess,
     {initialPolicy&&!visible.length&&<p role="alert">该配额已不存在或与设备不匹配。<a href="#quotas">返回全部配额</a></p>}
     {!initialPolicy&&visible.length===0 && <div className="lsq-empty"><Timer size={34}/>
       <h3>{unavailable?"该地址不在网关受管名单中":observe?"还没有观察应用":initialClient?"这台设备还没有配额":"还没有使用配额"}</h3>
-      <p>{unavailable?"请核对设备地址，或返回全部配额选择其他设备。":observe?"点击新增观察，选择要统计网络活跃时间的应用。":initialClient?"点击新增配额，选择这台设备可使用的应用和时长。":"选好设备和应用后，即可设置每日总额或分段休息。"}</p></div>}
+      <p>{unavailable?"请核对设备地址，或返回全部配额选择其他设备。":observe?"选择要观察的应用。":"选择设备、应用和时长。"}</p></div>}
     <div className="compact-policy-grid">{visible.map(item=><Summary key={item.policy.id} item={item} plan={plan} now={now} devices={list} ordinal={ordinals.get(item.policy.id)} busy={item.native?busy:disabled}
       edit={()=>setEditing(item.policy)} toggleEnabled={()=>void mutate("save",[{...item.policy,enabled:!item.policy.enabled}])}
       confirm={action=>setConfirming({action,item})}/>)}</div>
-    {visible.length>0&&<p className="lsq-note">网络活跃不等于实际观看。</p>}
     {editing&&<Editor lanAccess={lanAccess} imported={imported} initial={editing} plan={plan} devices={list.filter(d=>!bound.has(d.ip))} categories={categories} busy={busy}
       save={(policies,verified)=>mutate("save",policies,verified)} close={()=>setEditing(null)}/>}
     {confirming&&<Modal title={observe?"确认删除观察项？":confirming.action==="resume"?"确认结束本次休息？":confirming.action==="rest"?"确认提前休息？":"确认删除配额？"} busy={busy} close={()=>setConfirming(null)}>

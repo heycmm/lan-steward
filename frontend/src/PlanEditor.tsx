@@ -29,7 +29,7 @@ function PeriodFields({value:w,today,change}:{value:Period;today:string;change:(
       <TimeField title="开始" value={w.start_minute} change={start_minute=>change({...w,start_minute})}/>
       <TimeField title="截止（不含）" value={w.end_minute} change={n=>change({...w,end_minute:n===0?1440:n})}/>
     </div>
-    <small>截止选 00:00 表示当天 24:00，跨天请拆成两个时段。</small>
+    <small>截止 00:00 即当天结束，跨天请分两段。</small>
   </div>
 }
 
@@ -40,7 +40,7 @@ export function Minutes({label,seconds,max,change}:{label:string;seconds:number;
 export function TargetField({options,value,change}:{options:Target[];value:Target;change:(target:Target)=>void}){
   return <label>加到哪里<select value={value} onChange={e=>change(e.currentTarget.value as Target)}>{options.map(option=>
     <option key={option} value={option}>{targetNames[option]}</option>)}</select>
-    <small>{value==='daily'?'仅今天有效，每段时长和休息不变。':value==='session'?'延长当前或下一段，今日总额仍然生效。':'两项同时增加，加时额度只扣一次。'}本段加时在休息后失效。</small>
+    <small>{value==='daily'?'仅限今天，每段时长不变。':value==='session'?'延长当前或下一段，受今日总额限制。':'同时增加，额度只扣一次。'}{value!=='daily'&&'休息后本段加时失效。'}</small>
   </label>
 }
 function RuleFields({rule:r,item,cap,today,change}:{rule:Rule;item:Item;cap:number;today:string;change:(r:Rule)=>void}){
@@ -74,7 +74,7 @@ function RuleFields({rule:r,item,cap,today,change}:{rule:Rule;item:Item;cap:numb
       <button type="button" aria-pressed={r.threshold_seconds===1} onClick={()=>change({...r,threshold_seconds:1})}>首次确认</button>
       <button type="button" aria-pressed={r.threshold_seconds!==1} onClick={()=>change({...r,threshold_seconds:300})}>累计满</button>
     </div>
-    {r.threshold_seconds===1?<small>截止前至少确认 1 秒活跃时发放。</small>:
+    {r.threshold_seconds===1?<small>确认活跃 1 秒即发放。</small>:
       <Minutes label="累计活跃" max={r.period.end_minute-r.period.start_minute} seconds={r.threshold_seconds} change={threshold_seconds=>change({...r,threshold_seconds})}/>}
     <Minutes label="奖励时长" max={cap/60} seconds={r.seconds} change={seconds=>change({...r,seconds})}/>
     <TargetField options={targets(item.policy)} value={r.target} change={target=>change({...r,target})}/>
@@ -85,8 +85,9 @@ function nextWindow(existing:Period[]):Period{
   return choices.find(w=>!existing.some(other=>overlaps(w,other)))??choices[0]
 }
 
-export function PlanEditor({draft,item,now,change}:{draft:TimePlan;item:Item;now:number;change:(p:TimePlan)=>void}){
-  const [tab,switchTo]=useState<'windows'|'rules'>('windows')
+export type PlanSection='windows'|'rules'
+export function PlanEditor({draft,item,now,change,initial}:{draft:TimePlan;item:Item;now:number;change:(p:TimePlan)=>void;initial:PlanSection}){
+  const [tab,switchTo]=useState(initial)
   const [open,show]=useState('')
   const {windows,rules,mode,cap_seconds:cap}=draft
   const opts=targets(item.policy)
@@ -108,8 +109,8 @@ export function PlanEditor({draft,item,now,change}:{draft:TimePlan;item:Item;now
           <button aria-pressed={mode==='allow'} onClick={()=>change({...draft,mode:'allow'})}>只允许这些时段</button>
           <button aria-pressed={mode==='block'} onClick={()=>change({...draft,mode:'block'})}>禁止这些时段</button>
         </div>
-        <p>使用北京时间。指定日期优先于每周安排，未选的日子沿用原配额。</p>
-        {!windows.length&&<small>未设置时段，全天按原配额使用。</small>}
+        <p>北京时间 · 指定日期优先，其他日期沿用原安排。</p>
+        {!windows.length&&<small>全天按配额使用。</small>}
         {windows.map((w,i)=><section className="rw-part" key={i}>
           <div className="rw-row"><button aria-expanded={open==='window'+i} onClick={()=>edit('window'+i)}>{describe(w)}<ChevronRight size={15}/></button>
             <button aria-label={'移除时段 '+(i+1)} onClick={()=>{change({...draft,windows:windows.filter((_,j)=>i!==j)});show('')}}><Trash2 size={16}/></button></div>
@@ -118,7 +119,7 @@ export function PlanEditor({draft,item,now,change}:{draft:TimePlan;item:Item;now
         <button disabled={windows.length>=16} onClick={()=>{show('window'+windows.length);change({...draft,windows:[...windows,nextWindow(windows)]})}}><Plus size={16}/>添加时段</button>
       </>:<>
         <Minutes label="每日加时上限" seconds={cap} max={1440} change={cap_seconds=>change({...draft,cap_seconds})}/>
-        <p>每条规则每天最多一次。手动和自动奖励共用上限。按网关确认的应用网络活跃计时，预加载与后台流量也可能计入。</p>
+        <p>每条每天一次，手动与自动共用上限。后台流量也可能计入。</p>
         {rules.map((r,i)=><section className="rw-part" key={r.id}>
           <div className="rw-row"><button aria-expanded={open===r.id} onClick={()=>edit(r.id)}>{r.title||'未命名奖励'} · {r.enabled?'已开启':'已暂停'}<ChevronRight size={15}/></button>
             <button aria-label={'移除奖励 '+(i+1)} onClick={()=>change({...draft,rules:rules.filter(v=>v.id!==r.id)})}><Trash2 size={16}/></button></div>

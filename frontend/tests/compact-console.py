@@ -8,10 +8,12 @@ import copy
 import functools
 import http.server
 import json
+import os
 import pathlib
 import shutil
 import threading
 import time
+from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import sync_playwright, expect
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
@@ -28,7 +30,7 @@ def rule(ident, ip, apps, native=None, conflict=False, enabled=True):
     value = dict(
         policy=dict(id=ident, clients=[ip], apps=apps, enabled=enabled, clock="traffic",
             daily_seconds=10800, session_seconds=2100, rest_seconds=900, threshold_bps=1024),
-        state=dict(day="2026-12-24", used=600, session_used=600, last_sample=NOW,
+        state=dict(day=time.strftime("%Y-%m-%d",time.gmtime(NOW+8*3600)), used=600, session_used=600, last_sample=NOW,
             last_charged=NOW, deadline=0, rest_until=0, gap=False, frozen=False, gaps=0,
             pending=False, estimated_today=17, estimated_session=17),
         activity=dict(at=NOW, bytes=1500, apps=[dict(name=apps[0], bytes=1500, source="connection")],
@@ -47,6 +49,8 @@ PLAN = dict(mode="gateway", meter="packet", healthy=True, error="", last_sample=
     policies=[rule("scope-0", IPS[0], APPS[:30]), rule("scope-1", IPS[0], APPS[30:]),
         rule("native-0", IPS[1], APPS[:40], native=NATIVE),
         rule("conflict-0", IPS[2], APPS[:50], conflict=True)])
+PLAN["policies"][1]["state"].update(used=1350)
+PLAN["policies"][2]["state"].update(used=3120)
 CATALOG = dict(entries=[dict(name=a, category="测试") for a in APPS], ikuai=dict(groups=[]))
 STATE = dict(client=IPS[0], clients=IPS, native_clients=[IPS[1]], lan_access=True,
     upstream="192.0.2.254", dns="192.0.2.253", rows=[dict(category="学习", queries=7, refused=0, until=0)],
@@ -59,7 +63,6 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 def mock(page, mutations, plan):
     def handler(route):
         request = route.request
-        from urllib.parse import urlparse, parse_qs
         url = urlparse(request.url)
         path = url.path
         if request.method != "GET":
@@ -93,7 +96,6 @@ def run(args):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin=f"http://127.0.0.1:{server.server_address[1]}"
     with sync_playwright() as p:
-        import os
         executable=os.environ.get("CHROMIUM_PATH") or shutil.which("chromium") or shutil.which("google-chrome")
         if not executable and pathlib.Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome").is_file():
             executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -118,7 +120,7 @@ def run(args):
             if args.screenshots:
                 page.screenshot(path=str(pathlib.Path(args.screenshots)/f"quota-{width}.png"))
             if not args.baseline:
-                verify_compact(page,origin,card,width,mutations,errors)
+                verify_compact(page,origin,card,width,mutations,errors,args.screenshots)
                 verify_reward_search(context.new_page(),origin)
             context.close()
         if not args.baseline:
@@ -140,9 +142,36 @@ def run(args):
             assert_layout(page)
             assert not mutations
             print("observe: PASS")
+            verify_readings(context.new_page(),origin)
             context.close()
         browser.close()
     server.shutdown()
+
+def verify_readings(page,origin):
+    plan=copy.deepcopy(PLAN)
+    missing,stale,zero,_=plan["policies"]
+    del missing["state"]["used"]
+    stale["state"]["day"]="2000-01-01"
+    zero["state"].update(used=0,session_used=0,estimated_today=0,estimated_session=0)
+    plan["time_plans"]=True
+    stale["time_plan"]=dict(apps=stale["policy"]["apps"],version="a"*64,cap_seconds=3600,
+        bonus_seconds=600,daily_seconds=11400,session_seconds=2100,restricted=False,boundary=0)
+    mutations=[]
+    mock(page,mutations,plan)
+    page.goto(origin+"/#overview")
+    page.get_by_role("button",name="用时对比").click()
+    expect(page.locator(".usage-track")).to_have_count(1)
+    expect(page.locator(".usage-row").first).to_contain_text("00:00:00")
+    expect(page.locator(".usage-row").filter(has_text="待核对")).to_have_count(2)
+    page.locator(".usage-row").first.click()
+    expect(page.locator('[data-policy="native-0"]')).to_be_visible()
+    expect(page.locator(".compact-policy")).to_have_count(1)
+    page.goto(origin+"/#rewards?client=192.0.2.1&policy=scope-1")
+    expect(page.get_by_role("button",name="手动加时")).to_be_disabled()
+    expect(page.locator(".rw-balance")).to_have_count(0)
+    expect(page.locator(".rw-goal")).to_have_count(0)
+    assert not mutations, mutations
+    print("missing, stale, conflict, measured zero and chart drill-down: PASS")
 
 def verify_reward_search(page,origin):
     plan=copy.deepcopy(PLAN)
@@ -181,7 +210,10 @@ def verify_reward_search(page,origin):
     assert not mutations, mutations
     print("reward search: 608 apps, exact selection, no accidental change or write PASS")
 
-def verify_compact(page,origin,card,width,mutations,errors):
+def verify_compact(page,origin,card,width,mutations,errors,screenshots):
+    def capture(view):
+        if screenshots:
+            page.screenshot(path=str(pathlib.Path(screenshots)/f"{view}-{width}.png"))
     assert_layout(page)
     assert card.bounding_box()["height"] <= (340 if width<600 else 315)
     assert "30 个应用" in card.inner_text()
@@ -197,7 +229,9 @@ def verify_compact(page,origin,card,width,mutations,errors):
     dialog.get_by_role("button",name="关闭").click()
     card.get_by_role("button",name="客厅平板 · 查看计时详情").click()
     evidence=card.get_by_role("region",name="计时与策略详情")
-    assert evidence.is_visible() and "最近 60 秒" in evidence.inner_text()
+    assert evidence.is_visible() and "最近 60 秒" not in evidence.inner_text()
+    evidence.get_by_text("会话与采样",exact=True).click()
+    assert "最近 60 秒" in evidence.inner_text()
     assert "192.0.2.1" in evidence.inner_text()
     card.get_by_role("button",name="收起详情").click()
     assert evidence.count()==0
@@ -211,7 +245,7 @@ def verify_compact(page,origin,card,width,mutations,errors):
     dialog.get_by_role("button",name="关闭").click()
 
     # Real pointer gestures: CDP touch hold on a non-control, or desktop right-click.
-    evidence_anchor=card.locator(".compact-face > small").first
+    evidence_anchor=card.locator(".compact-status > small").first
     evidence_anchor.scroll_into_view_if_needed()
     r=evidence_anchor.bounding_box()
     assert r
@@ -228,7 +262,7 @@ def verify_compact(page,origin,card,width,mutations,errors):
     page.wait_for_timeout(180)
     assert dialog.get_by_role("button",name="查看状态与时间线").is_visible(), "release must not activate a menu row"
     dialog.get_by_role("button",name="查看状态与时间线").click()
-    assert evidence.is_visible()
+    assert evidence.is_visible() and "最近 60 秒" in evidence.inner_text()
     card.get_by_role("button",name="收起详情").click()
 
     card.get_by_role("button",name="编辑配额").click()
@@ -261,6 +295,23 @@ def verify_compact(page,origin,card,width,mutations,errors):
     page.locator('[data-policy="scope-1"]').wait_for()
     expect(page.locator(".compact-policy")).to_have_count(4)
     assert_layout(page)
+    capture("overview")
+    page.get_by_role("button",name="用时对比").click()
+    expect(page.locator(".compact-policy")).to_have_count(0)
+    rows=page.locator(".usage-row")
+    expect(rows).to_have_count(4)
+    expect(rows.nth(0)).to_contain_text("学习手机")
+    expect(rows.nth(1)).to_contain_text("2/2")
+    expect(rows.nth(2)).to_contain_text("1/2")
+    expect(rows.nth(3)).to_contain_text("归属冲突")
+    assert rows.nth(3).locator(".usage-track").count()==0
+    for idx,seconds in enumerate((3120,1350,600)):
+        ratio=rows.nth(idx).locator(".usage-track").evaluate("e=>e.firstChild.getBoundingClientRect().width/e.getBoundingClientRect().width")
+        assert abs(ratio-seconds/3600)<0.001, ratio
+    assert_layout(page)
+    capture("compare")
+    page.get_by_role("button",name="设备卡片").click()
+    expect(page.locator(".usage-row")).to_have_count(0)
     page.locator('[data-policy="scope-1"]').get_by_role("link",name="管理此配额").click()
     page.locator('[data-policy="scope-1"]').wait_for()
     expect(page.locator(".compact-policy")).to_have_count(1)
@@ -275,6 +326,16 @@ def verify_compact(page,origin,card,width,mutations,errors):
     page.locator('[data-policy="native-0"]').wait_for()
     expect(page.locator(".compact-policy")).to_have_count(1)
     page.goto(origin+"/#devices")
+    page.get_by_role("link",name="学习手机").wait_for()
+    expect(page.locator(".device-info")).to_have_count(0)
+    capture("devices")
+    page.get_by_role("button",name="客厅平板 · 设备详情").click()
+    expect(page.locator(".device-info")).to_contain_text(DEVICES[0]["mac"])
+    page.get_by_role("button",name="学习手机 · 设备详情").click()
+    expect(page.locator(".device-info")).to_have_count(1)
+    expect(page.locator(".device-info")).to_contain_text(DEVICES[1]["mac"])
+    assert_layout(page)
+    capture("device-open")
     page.get_by_role("link",name="学习手机").click()
     assert "client=192.0.2.2" in page.url
     page.goto(origin+"/#android")
