@@ -24,7 +24,9 @@ func videoPayload(p quota.Policy, o observed) int64 {
 
 func shiftVideoWindow(prev activity, now, bytes int64) [videoBurstWindow]int64 {
 	var window [videoBurstWindow]int64
-	if prev.videoAt > 0 && prev.videoAt+1 == now {
+	// An anchor already consumed the preceding download. Its bytes must
+	// not turn a subsequent keepalive into another playback signal.
+	if prev.videoAt > 0 && prev.videoAt+1 == now && prev.videoAt != prev.anchor {
 		window = prev.videoWindow
 		copy(window[:], window[1:])
 	}
@@ -32,19 +34,23 @@ func shiftVideoWindow(prev activity, now, bytes int64) [videoBurstWindow]int64 {
 	return window
 }
 
-func burstEvidence(p quota.Policy, current int64, window [videoBurstWindow]int64) bool {
+func burstPayload(p quota.Policy, window [videoBurstWindow]int64) int64 {
+	current := window[videoBurstWindow-1]
 	if current >= max(videoBurstBytes, p.ThresholdBPS) {
-		return true
+		return current
 	}
 	if current <= 0 {
-		return false
+		return 0
 	}
 	var total, peak int64
 	for _, value := range window {
 		total += value
 		peak = max(peak, value)
 	}
-	return peak >= max(videoBurstPeakBytes, p.ThresholdBPS) && total >= videoBurstTotalBytes
+	if peak >= max(videoBurstPeakBytes, p.ThresholdBPS) && total >= videoBurstTotalBytes {
+		return total
+	}
+	return 0
 }
 
 // Settlement is retrospective. The anchor lives only in the policy's
@@ -83,7 +89,7 @@ func settlePlayback(item allowance, before quota.State, prev, live activity, now
 		current := videoPayload(p, o)
 		live.videoAt = now
 		live.videoWindow = shiftVideoWindow(activity{}, now, current)
-		if burstEvidence(p, current, live.videoWindow) {
+		if burstPayload(p, live.videoWindow) > 0 {
 			live.anchor = now
 		}
 		return item, live
@@ -97,7 +103,7 @@ func settlePlayback(item allowance, before quota.State, prev, live activity, now
 	span := now - prev.anchor
 	continuous := prev.anchor > 0 && span > 0 && span <= p.VideoGapSeconds && prev.end+1 == now && before.LastSample+1 == now && !before.Gap && before.RestUntil == 0 && !before.Pending
 	charged := s.LastCharged == now && before.LastCharged != now
-	if charged && burstEvidence(p, current, live.videoWindow) {
+	if charged && burstPayload(p, live.videoWindow) > 0 {
 		if continuous && prev.PendingSeconds > 0 {
 			state, extra := quota.CreditGap(p, s, now, prev.PendingSeconds)
 			if extra > 0 {

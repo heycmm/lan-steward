@@ -58,12 +58,15 @@ docker compose -p lan-steward-demo down
 - **RouterWeave: A Unified Observation Layer for Cross-Platform Activity Analysis via Home Routers.** Chengeng Liu, Ronghua Li, Yan Long, Shinan Liu. arXiv:2611.26134, 2026. [论文](https://arxiv.org/abs/2611.26134) · [代码](https://github.com/naisslab/routerweave)
   - 参考附录 C.1 的多尺度活动窗口和延迟确认。对照算法合并同一应用 5、10、30 秒的证据。
 - **[Periodic Transfers in Mobile Applications](https://web.eecs.umich.edu/~zmao/Papers/periodic_www2012.pdf)**，Feng Qian 等，WWW 2012，第 4.2 节。参考带时间容差的周期检测，识别疑似后台心跳。
+- **[Classification of periodic arrivals in event time data for filtering computer network traffic](https://link.springer.com/article/10.1007/s11222-020-09943-9)**，Francesco Sanna Passino 和 Nicholas A. Heard，2020，第 3 节。借鉴固定相位轮询的定义，用同一时钟检查四次小额传输，允许采样抖动。
 - **[User Session Identification Based on Strong Regularities in Inter-activity Time](https://arxiv.org/abs/1411.2878)**，Aaron Halfaker 等，第 3.1 节。对活动间隔取对数，用双高斯混合模型估计会话分界。
+- **[A Novel Approach to Speed Up Hampel Filter for Outlier Detection](https://www.mdpi.com/1424-8220/25/11/3319)**，Mario Roos-Hoefgeest Toribio 等，Sensors 2025，第 2.1 节。参考标准 Hampel 滤波的中位数和绝对偏差尺度。项目只用已有间隔，单向检查过长的等待时间。
+- **[Network Characteristics of Video Streaming Traffic](https://www-sop.inria.fr/members/Chadi.Barakat/CONEXT2011.pdf)**，Ashwin Rao 等，CoNEXT 2011，第 3 节。按下载和随后停传组成的完整周期估算平均消耗速率。
 - **[eMIMIC](https://tarunmangla.github.io/files/emimic_tnsm19.pdf)**，Tarun Mangla 等，IEEE TNSM 2019，式 2。参考下载补充、播放消耗的缓存估计方法。
 - **[Dashlet](https://www.usenix.org/conference/nsdi23/presentation/li-zhuqi)**，Zhuqi Li 等，NSDI 2023，第 3 节。借鉴划走时间的概率建模，项目以下载间隔近似可观测的持续时间。
 - **[Identifying Application Phases in Mobile Encrypted Network Traffic](https://essay.utwente.nl/fileshare/file/79732/TychoTeesselink_MA_EEMCS.pdf)**，Tycho Teesselink，2019 年硕士论文，表 III。借鉴前后台分类与按时间验证的思路。对照算法的随机森林仅用合成样本训练。
 - **Requet: Real-Time QoE Metric Detection for Encrypted YouTube Traffic.** Craig Gutterman et al. *ACM Transactions on Multimedia Computing, Communications, and Applications*, 16(2s), 2020. [DOI: 10.1145/3394498](https://doi.org/10.1145/3394498)
-  - 参考其从加密流突发/分块特征判断播放与缓冲状态；本项目用单秒突发和 5 秒滑动窗口识别限速缓存加载。
+  - 本项目用单秒突发和 5 秒滑动窗口识别缓存加载。[MMSys 2019 论文](https://www.columbia.edu/~ebk2141/papers/requet-mmsys19.pdf)第 3.2 节记录了音视频分块传输的现象。离线回放使用[配套公开数据](https://github.com/acmmmsys/2019-RequetDataSet/tree/e5c93e050692fee407f77484106eb1229fe631b6)中的字节数作为输入，用播放器进度单独评分。
 - **ViCrypt to the Rescue: Real-Time, Machine-Learning-Driven Video-QoE Monitoring for Encrypted Streaming Traffic.** Sarah Wassermann, Michael Seufert, Pedro Casas, Li Gang, Kuang Li. *IEEE Transactions on Network and Service Management*, 17(4), 2020. [DOI: 10.1109/TNSM.2020.3036497](https://doi.org/10.1109/TNSM.2020.3036497)
   - 参考其 1 秒粒度流特征和短窗口检测思路，用于本项目 1 秒采样与连续观看估算。
 - **BUFFEST: Predicting Buffer Conditions and Real-time Requirements of HTTP(S) Adaptive Streaming Clients.** Vengatanathan Krishnamoorthi, Niklas Carlsson, Emir Halepovic, Eric Petajan. *ACM MMSys*, 2017. [DOI: 10.1145/3083187.3083193](https://doi.org/10.1145/3083187.3083193)

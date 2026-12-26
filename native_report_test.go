@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -8,6 +9,53 @@ import (
 	"lansteward/internal/quota"
 	"lansteward/internal/usage"
 )
+
+func TestNativeReportBackgroundLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name                                   string
+		background, device, video, other, want int64
+	}{
+		{"small match closes immediately", 1024, 1 << 20, 1024, 0, 1},
+		{"quiet device closes immediately", 1024, 0, 0, 1, 0},
+		{"cumulative limit", 2048, 1 << 20, 0, 1, 0},
+		{"denominator overflow", 1024, 1 << 20, 0, math.MaxInt64, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := trialFrame()
+			f.item.Policy.VideoApp, f.item.Policy.VideoGapSeconds = "", 0
+			f.item.Policy.ThresholdBPS = 1024
+			plan := nativePlan{scope: usage.NewScope([]string{"Video"}), reportSeconds: 90}
+			for i := int64(0); i <= 4; i++ {
+				s := trialSnapshot(0, 0)
+				s.Apps = append(s.Apps, usage.App{ID: 79, Name: "Unselected"})
+				s.DeviceBytes = i << 20
+				if i >= 2 {
+					s.Apps[1].Total = (min(i, 3) - 1) * tc.background
+				}
+				if i == 4 {
+					s.DeviceBytes = 3<<20 + tc.device
+					s.Apps[0].Total = tc.video
+					s.Apps[2].Total = tc.other
+				}
+				var err error
+				f, err = f.measure(plan, s, 1000+i)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i == 3 && (f.meter.report.CandidateSeconds != 3 || f.item.State.Used != 0) {
+					t.Fatal("background-only activity broke the window or earned time", f.meter.report)
+				}
+				if i == 4 && (f.meter.report.CandidateSeconds != 0 || f.meter.trial.view.Pending != 0 ||
+					f.item.State.Gap != (tc.other == math.MaxInt64)) {
+					t.Fatal("did not close or discard the batch", f.meter.report, f.item.State)
+				}
+			}
+			if f.item.State.Used != tc.want || f.meter.trial.view.Estimated != tc.want {
+				t.Fatalf("unexpected estimate: used=%d trial=%+v", f.item.State.Used, f.meter.trial.view)
+			}
+		})
+	}
+}
 
 func TestNativeReportDiscardMarksGap(t *testing.T) {
 	item := nativeTestAllowance()

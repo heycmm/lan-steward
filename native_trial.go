@@ -35,26 +35,35 @@ type trialView struct {
 type trialPulse struct{ at, bytes int64 }
 
 type trialApp struct {
-	last   [4]trialPulse
-	window [30]trialPulse
+	last    [4]trialPulse
+	window  [30]trialPulse
+	burstAt int64
 }
 
-// Require four similar small transfers and three matching intervals.
-// A single large transfer breaks the chain even if it is on the same cadence.
+// A one-second offset at each transfer can shift successive intervals in
+// opposite directions. Test the four phases against one common clock.
 func (a trialApp) periodic() bool {
-	period := a.last[0].at - a.last[1].at
-	if period < 4 || period > 120 || a.last[3].at == 0 {
+	if a.last[3].at == 0 {
 		return false
 	}
-	for i, p := range a.last {
-		if p.bytes > 4096 || math.Abs(float64(p.bytes-a.last[0].bytes)) > float64(a.last[0].bytes)/4 {
-			return false
-		}
-		if i > 0 && math.Abs(float64(a.last[i-1].at-p.at-period)) > 1 {
+	for _, p := range a.last {
+		if p.bytes > smallTransferBytes || math.Abs(float64(p.bytes-a.last[0].bytes)) > float64(a.last[0].bytes)/4 {
 			return false
 		}
 	}
-	return true
+	// Three periods span the endpoints, each with one tick of jitter.
+	span := a.last[0].at - a.last[3].at
+	for period := max(4, span/3); period <= min(120, (span+2)/3); period++ {
+		var lo, hi int64
+		for i, p := range a.last {
+			offset := p.at - a.last[0].at + int64(i)*period
+			lo, hi = min(lo, offset), max(hi, offset)
+		}
+		if hi-lo <= 2 {
+			return true
+		}
+	}
+	return false
 }
 
 func (a trialApp) features(now, n, all int64) (trialFeatures, [videoBurstWindow]int64) {
@@ -69,10 +78,12 @@ func (a trialApp) features(now, n, all int64) (trialFeatures, [videoBurstWindow]
 		if age < 10 {
 			x.hits10++
 		}
-		if age < 5 {
+		if age < videoBurstWindow {
 			x.hits5++
 			x.peak = max(x.peak, p.bytes)
-			window[videoBurstWindow-1-age] = p.bytes
+			if p.at > a.burstAt {
+				window[videoBurstWindow-1-age] = p.bytes
+			}
 		}
 	}
 	return x, window
@@ -118,7 +129,7 @@ func (r *trialRun) pending(now int64) int64 {
 	return int64(bits.OnesCount32(mask))
 }
 
-func (r *trialRun) observeApp(p quota.Policy, c usage.Change, all, now int64) bool {
+func (r *trialRun) observeApp(p quota.Policy, c usage.Change, all, now int64) int64 {
 	var a trialApp
 	if old := r.apps[c.ID]; old != nil {
 		a = *old
@@ -129,15 +140,24 @@ func (r *trialRun) observeApp(p quota.Policy, c usage.Change, all, now int64) bo
 	if a.periodic() {
 		r.view.Periodic++
 		a.window = [30]trialPulse{}
-		return false
+		return 0
 	}
 	a.window[now%30] = a.last[0]
 	x, window := a.features(now, c.Bytes, all)
 	votes := foregroundForest.votes(x)
 	r.view.Votes = max(r.view.Votes, votes)
-	strong := c.Bytes >= videoBurstPeakBytes && burstEvidence(p, c.Bytes, window)
+	var download int64
+	if c.Bytes >= videoBurstPeakBytes {
+		download = burstPayload(p, window)
+		// A slower second immediately after a video burst continues the
+		// same transfer. Only the new bytes can replenish the buffer.
+		if c.Name == p.VideoApp && c.ID == r.videoID && now == r.video.last+1 {
+			download = c.Bytes
+		}
+	}
 	sustained := x.hits5 >= 2 || x.hits10 >= 3 || x.hits30 >= 5
-	if strong {
+	if download > 0 {
+		a.burstAt = now
 		r.confirm(now)
 	}
 	if sustained && votes > len(foregroundForest)/2 {
@@ -147,7 +167,7 @@ func (r *trialRun) observeApp(p quota.Policy, c usage.Change, all, now int64) bo
 			}
 		}
 	}
-	return strong
+	return download
 }
 
 func (r *trialRun) observeVideo(c usage.Change, now, limit int64) {
@@ -167,7 +187,7 @@ func (r *trialRun) observeVideo(c usage.Change, now, limit int64) {
 	v := r.video
 	r.view.Cutoff, r.view.Learned = v.cutoff, v.learned
 	r.view.Rate, r.view.RateSamples = v.rate(), v.samples
-	r.view.Buffer = max(0, v.buffer-(now-v.last))
+	r.view.Buffer = max(0, int64(v.buffer)-(now-v.last))
 }
 
 // Keep a bounded, copy-on-write profile set. On capacity pressure reject
@@ -197,9 +217,11 @@ func (r trialRun) direct(p quota.Policy, d usage.Delta, at int64) trialRun {
 			r.view.Missing++
 			return r.interrupted("活跃应用过多，已中断对照")
 		}
-		if r.observeApp(p, c, max(d.AllBytes, d.DeviceBytes), at) && c.Name == p.VideoApp {
+		download := r.observeApp(p, c, max(d.AllBytes, d.DeviceBytes), at)
+		if download > 0 && c.Name == p.VideoApp {
 			strong++
 			video = c
+			video.Bytes = download
 		}
 	}
 	if !d.VideoPresent || strong > 1 {
@@ -225,18 +247,13 @@ func (r trialRun) observe(p quota.Policy, d usage.Delta, at, last, charged, repo
 		return r.interrupted("采样不连续或计数器异常，已清除候选")
 	}
 	r.view.Observed++
-	w := r.batch
-	if w.Bytes > math.MaxInt64-d.DeviceBytes || reportSeconds > 0 && w.Seconds >= reportSeconds {
-		r.view.Observed -= w.Seconds + 1
-		r.view.Missing += w.Seconds + 1
+	w, all, ok := r.batch.observe(d, p.ThresholdBPS)
+	if !ok || reportSeconds > 0 && r.batch.Seconds >= reportSeconds {
+		r.view.Observed -= r.batch.Seconds + 1
+		r.view.Missing += r.batch.Seconds + 1
 		return r.interrupted("上报超时或计数器溢出，已清除候选")
 	}
-	w.Seconds++
-	w.Bytes += d.DeviceBytes
-	if d.DeviceBytes >= max(1, p.ThresholdBPS) {
-		w.Active++
-	}
-	if d.AllBytes == 0 {
+	if all == 0 {
 		r.batch = w
 		if reportSeconds > 0 {
 			r.view.Status, r.view.Pending = "等待爱快批量上报", w.Active
@@ -257,7 +274,7 @@ func (r trialRun) observe(p quota.Policy, d usage.Delta, at, last, charged, repo
 	// device was active across multiple seconds and the reported app bytes
 	// are far below the device total; ordinary video bursts keep their
 	// per-second and cache evidence.
-	delayed := w.Seconds > 1 && w.Active > 1 && w.Bytes > 2*d.AllBytes &&
+	delayed := w.Active > 1 && w.Bytes-all > all &&
 		matched >= max(int64(sessionMinPeak), p.ThresholdBPS)
 	if reportSeconds > 0 || d.DeviceBytes < d.AllBytes-d.DeviceBytes || delayed {
 		if reportSeconds == 0 && w.Seconds > sessionMaxWindow {
@@ -266,7 +283,7 @@ func (r trialRun) observe(p quota.Policy, d usage.Delta, at, last, charged, repo
 			return r.interrupted("应用延迟上报超过 90 秒，未作估算")
 		}
 		r = r.interrupted("本批按设备活跃时间与应用流量占比估算")
-		r.view.Estimated += w.estimate(matched, d.AllBytes, p.ThresholdBPS)
+		r.view.Estimated += w.estimate(matched, all, p.ThresholdBPS)
 		r.view.Batches++
 		r.view.ReportInterval = w.Seconds
 		return r

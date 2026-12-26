@@ -131,13 +131,12 @@ func (r localRun) observeWindow(plan localPlan, p quota.Policy, o observed, at i
 		return r, 0, nil
 	}
 	if r.quiet > 0 {
-		r.sessionRun.seconds = r.quiet
-		next, _, err := r.sessionRun.step(nil)
+		next, err := r.sessionRun.quietInterval(r.quiet)
 		if err != nil {
-			return localRun{sessionRun: r.sessionRun.interrupted("会话计算异常，已清除候选")}, 0, err
+			return localRun{sessionRun: next}, 0, err
 		}
-		r.sessionRun.history = &next
-		r.sessionRun.seconds, r.quiet = 0, 0
+		r.sessionRun = next
+		r.quiet = 0
 	}
 	r.sessionRun.seconds = windowSeconds
 	next, added, err := r.sessionRun.confirmWindow(hits, at)

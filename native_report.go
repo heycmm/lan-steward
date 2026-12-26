@@ -8,12 +8,54 @@ import (
 	"lansteward/internal/usage"
 )
 
+const smallTransferBytes = 4 << 10
+
+type appReport struct {
+	peak, deferred int64
+}
+
+// A tiny update outside the selected scope can arrive between two dumps
+// of a busy device's application counters. Keep its bytes in the denominator
+// without closing the report. Never defer a possible match or a quiet poll
+// with a late application dump.
+func (r appReport) observe(d usage.Delta, threshold int64) (appReport, int64, bool) {
+	previous := r.peak
+	r.peak = max(r.peak, d.DeviceBytes)
+	if d.AllBytes == 0 {
+		return r, 0, true
+	}
+	peak := max(int64(sessionMinPeak), threshold)
+	if previous >= peak && d.DeviceBytes >= peak && len(d.Matched) == 0 && d.AllBytes <= smallTransferBytes-r.deferred {
+		r.deferred += d.AllBytes
+		return r, 0, true
+	}
+	if d.AllBytes > math.MaxInt64-r.deferred {
+		return appReport{}, 0, false
+	}
+	return r, d.AllBytes + r.deferred, true
+}
+
 // Only consecutive, per-device observations belong to one application report.
 // These counters never survive a restart, policy edit or address change.
 type reportWindow struct {
 	Seconds int64
 	Active  int64
 	Bytes   int64
+	report  appReport
+}
+
+func (w reportWindow) observe(d usage.Delta, threshold int64) (reportWindow, int64, bool) {
+	report, all, ok := w.report.observe(d, threshold)
+	if !ok || d.DeviceBytes > math.MaxInt64-w.Bytes {
+		return w, 0, false
+	}
+	w.report = report
+	w.Seconds++
+	w.Bytes += d.DeviceBytes
+	if d.DeviceBytes >= max(1, threshold) {
+		w.Active++
+	}
+	return w, all, true
 }
 
 type batchStatus struct {
@@ -50,8 +92,8 @@ func reportSample(item allowance, d usage.Delta, now int64, prev activity, w rep
 		view.BatchStatus = "正在建立计时基线"
 		return item, recordActivity(prev, before, item, now, 0, nil), reportWindow{}, view
 	}
-	all, delta := d.AllBytes, d.DeviceBytes
-	if !d.Complete || delta > math.MaxInt64-w.Bytes || w.Seconds >= view.ReportWindowSeconds {
+	next, all, ok := w.observe(d, p.ThresholdBPS)
+	if !d.Complete || !ok || w.Seconds >= view.ReportWindowSeconds {
 		if !item.State.Gap {
 			item.State.Gaps++
 		}
@@ -59,11 +101,7 @@ func reportSample(item allowance, d usage.Delta, now int64, prev activity, w rep
 		view.BatchStatus = "计数器变化或上报超时，已丢弃未确认时段"
 		return item, recordActivity(prev, before, item, now, 0, nil), reportWindow{}, view
 	}
-	w.Seconds++
-	w.Bytes += delta
-	if delta >= max(1, p.ThresholdBPS) {
-		w.Active++
-	}
+	w = next
 	if all == 0 {
 		view.BatchStatus = "等待爱快更新应用流量"
 		view.CandidateSeconds = w.Active

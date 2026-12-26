@@ -97,6 +97,35 @@ func TestNativePlaybackContinuity(t *testing.T) {
 	}
 }
 
+func TestNativePlaybackRequiresFreshDownload(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		deltas  []int64
+		missing int
+		charged int64
+	}{
+		{"keepalive after prefetch", []int64{1 << 20, 0, 0, 0, 512}, -1, 2},
+		{"keepalive after throttled download", []int64{44 << 10, 44 << 10, 44 << 10, 0, 512}, -1, 4},
+		{"removed and reappearing counter", []int64{48 << 10, 48 << 10, 0, 0, 48 << 10, 0, 1 << 20}, 2, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := measureTrial(t, trialFrame(), 1000, trialSnapshot(0, 0))
+			var total int64
+			for i, delta := range tc.deltas {
+				total += delta
+				s := trialSnapshot(total, 0)
+				if i == tc.missing {
+					s.Apps = s.Apps[1:]
+				}
+				f = measureTrial(t, f, 1001+int64(i), s)
+			}
+			if f.item.State.Used != tc.charged || f.item.State.EstimatedToday != 0 {
+				t.Fatalf("reused old video evidence: %+v", f.item.State)
+			}
+		})
+	}
+}
+
 func TestNativeSampleChargesSkippedInterval(t *testing.T) {
 	p := nativeTestAllowance()
 	p.Policy.VideoApp, p.Policy.VideoGapSeconds = "", 0

@@ -52,10 +52,11 @@ type sessionView struct {
 // History is immutable once published. Only the latest two complete reports
 // are retained; no addresses or application IDs go into the comparison log.
 type sessionRun struct {
-	view          sessionView
-	history       *session.History
-	seconds, peak int64
-	silent        int64
+	view    sessionView
+	history *session.History
+	report  appReport
+	seconds int64
+	silent  int64
 }
 
 func (r sessionRun) interrupted(reason string) sessionRun {
@@ -76,8 +77,8 @@ func (r sessionRun) observe(d usage.Delta, at, last, threshold int64) (sessionRu
 	if !d.DeviceContinuous || at != last+1 || (at+28800)%86400 == 0 || last <= 0 {
 		return r.interrupted("正在建立计时基线"), 0, nil
 	}
-	total := d.AllBytes
-	if !d.Complete {
+	report, total, ok := r.report.observe(d, threshold)
+	if !d.Complete || !ok {
 		return r.interrupted("上报中断，已清除候选"), 0, nil
 	}
 	silent := total == 0 && d.DeviceBytes == 0
@@ -90,15 +91,13 @@ func (r sessionRun) observe(d usage.Delta, at, last, threshold int64) (sessionRu
 		if r.silent >= sessionQuietWindow {
 			// Discard unconfirmed background seconds before the silent run;
 			// only the full silent minute enters session history.
-			r.seconds = sessionQuietWindow
-			next, _, err := r.step(nil)
+			next, err := r.quietInterval(sessionQuietWindow)
 			if err != nil {
-				return r.interrupted("会话计算异常，已清除候选"), 0, err
+				return next, 0, err
 			}
-			v := r.view
-			v.CandidateSeconds = 0
-			v.Status = "短暂静默，等待新流量确认"
-			return sessionRun{view: v, history: &next}, 0, nil
+			next.view.CandidateSeconds = 0
+			next.view.Status = "短暂静默，等待新流量确认"
+			return sessionRun{view: next.view, history: next.history}, 0, nil
 		}
 		if r.view.CandidateSeconds > 0 {
 			r.view.Status = "等待同一应用再次命中"
@@ -110,15 +109,23 @@ func (r sessionRun) observe(d usage.Delta, at, last, threshold int64) (sessionRu
 	if r.seconds >= sessionMaxWindow {
 		return r.interrupted("上报中断，已清除候选"), 0, nil
 	}
-	trailing := r.silent
+	if r.silent > 0 && r.report.peak == 0 {
+		// Device activity can resume before the application dump. Preserve
+		// a short pause as its own interval only immediately after a hit.
+		// A full minute already in history must not enter a second time.
+		previousHit := r.view.CandidateSeconds > 0 || r.view.LastAdded > 0
+		if previousHit && r.history != nil && r.view.LastReportAt == at-r.silent-1 {
+			next, err := r.quietInterval(r.silent)
+			if err != nil {
+				return next, 0, err
+			}
+			r = next
+		}
+		r.seconds -= r.silent
+	}
 	r.silent = 0
 	r.seconds++
-	if trailing > 0 && r.peak == 0 {
-		// Trailing silence with no device traffic in this window is not active
-		// sample time and must not be bundled into the next report interval.
-		r.seconds = max(1, r.seconds-trailing)
-	}
-	r.peak = max(r.peak, d.DeviceBytes)
+	r.report = report
 	if total == 0 {
 		if r.view.CandidateSeconds > 0 {
 			r.view.Status = "等待同一应用再次命中"
@@ -128,24 +135,35 @@ func (r sessionRun) observe(d usage.Delta, at, last, threshold int64) (sessionRu
 		return r, 0, nil
 	}
 	var hits []int64
-	if r.peak >= max(int64(sessionMinPeak), threshold) {
+	if r.report.peak >= max(int64(sessionMinPeak), threshold) {
 		hits = d.Hits(r.view.MinBytes)
 	}
 	return r.confirmWindow(hits, at)
 }
 
-func (r sessionRun) step(hits []int64) (session.History, int64, error) {
+// Silence cannot earn time on its own. The C engine can bridge one such
+// interval only when a later report repeats the same application ID.
+func (r sessionRun) quietInterval(seconds int64) (sessionRun, error) {
+	next, _, err := r.step(seconds, nil)
+	if err != nil {
+		return r.interrupted("会话计算异常，已清除候选"), err
+	}
+	r.history = &next
+	return r, nil
+}
+
+func (r sessionRun) step(seconds int64, hits []int64) (session.History, int64, error) {
 	var prior session.History
 	if r.history != nil {
 		prior = *r.history
 	}
-	return session.Step(prior, r.seconds, hits)
+	return session.Step(prior, seconds, hits)
 }
 
 // Both the local connection meter and the router adapter settle through
 // this single C entry point. The caller chooses the only billing authority.
 func (r sessionRun) confirmWindow(hits []int64, at int64) (sessionRun, int64, error) {
-	next, added, err := r.step(hits)
+	next, added, err := r.step(r.seconds, hits)
 	if err != nil {
 		return r.interrupted("会话计算异常，已清除候选"), 0, err
 	}

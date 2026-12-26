@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -237,6 +238,9 @@ func TestTrialAdaptiveGapReplay(t *testing.T) {
 	if cutoff, ok := sessionCutoff([]int64{4, 4, 5, 5, 4, 4, 5, 5, 4, 4, 5, 5}, 120); ok || cutoff != 120 {
 		t.Fatal("unimodal gaps shortened policy")
 	}
+	if cutoff, ok := sessionCutoff([]int64{2, 2, 2, 7, 2, 2, 2, 7, 2, 2, 2, 7}, 120); ok || cutoff != 120 {
+		t.Fatal("short sub-transfers split a download window")
+	}
 }
 
 func TestTrialDelayedCensoredReport(t *testing.T) {
@@ -280,5 +284,128 @@ func TestTrialKeepsForegroundBurstsPerSecond(t *testing.T) {
 	v := f.meter.trial.view
 	if v.Batches != 0 || v.Estimated == 0 || v.Estimated >= 60 {
 		t.Fatalf("foreground cache estimator was collapsed into a batch: %+v", v)
+	}
+}
+
+func TestTrialDownloadCycles(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kib  []int64
+	}{
+		{"one shot", []int64{512}},
+		{"two seconds", []int64{256, 256}},
+		{"four seconds", []int64{128, 128, 128, 128}},
+		{"slow last second", []int64{472, 40}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := measureTrial(t, trialFrame(), 1000, trialSnapshot(0, 0))
+			var total int64
+			for i := int64(0); i < 80; i++ {
+				if i%8 < int64(len(tc.kib)) {
+					total += tc.kib[i%8] << 10
+				}
+				f = measureTrial(t, f, 1001+i, trialSnapshot(total, 0))
+			}
+			v := f.meter.trial.view
+			if v.Rate != (512<<10)/8 || v.RateSamples != 9 || v.Batches != 0 || v.Estimated > 72+int64(len(tc.kib)) {
+				t.Fatalf("rate depends on transfer speed or unconfirmed tail: %+v", v)
+			}
+		})
+	}
+}
+
+func TestTrialThrottledBurstBudget(t *testing.T) {
+	f := measureTrial(t, trialFrame(), 1000, trialSnapshot(0, 0))
+	var total int64
+	for i := int64(1); i <= 4; i++ {
+		total += 40 << 10
+		f = measureTrial(t, f, 1000+i, trialSnapshot(total, 0))
+	}
+	if v := f.meter.trial.view; v.Buffer != 1 || v.Buffered != 0 {
+		t.Fatalf("the first three increments were lost from the confirmed download: %+v", v)
+	}
+	f = measureTrial(t, f, 1005, trialSnapshot(total, 0))
+	f = measureTrial(t, f, 1006, trialSnapshot(total+40<<10, 0))
+	if v := f.meter.trial.view; v.Buffer != 0 || v.Buffered != 0 {
+		t.Fatalf("reused a previously confirmed download: %+v", v)
+	}
+}
+
+func TestTrialLowRatePlayback(t *testing.T) {
+	// Sparse updates below the floor must not buy an entire idle interval.
+	for _, tc := range []struct {
+		kib, confirmed int64
+	}{
+		{256, 16},
+		{128, 9},
+	} {
+		f := measureTrial(t, trialFrame(), 1000, trialSnapshot(0, 0))
+		var total, before int64
+		for i := int64(0); i <= 96; i++ {
+			if i%16 == 0 {
+				total += tc.kib << 10
+				before = f.meter.trial.view.Estimated
+			}
+			f = measureTrial(t, f, 1001+i, trialSnapshot(total, 0))
+		}
+		if v := f.meter.trial.view; v.Rate != 16<<10 || v.Estimated-before != tc.confirmed {
+			t.Fatalf("unexpected budget for %d KiB per cycle: %+v", tc.kib, v)
+		}
+	}
+}
+
+func TestTrialAlternatingCadence(t *testing.T) {
+	// Keep the same consumption rate as the longer of two interleaved
+	// cycles changes. Older cycles must not suppress the new cadence.
+	const rate = 128 << 10
+	f := measureTrial(t, trialFrame(), 1000, trialSnapshot(0, 0))
+	at, total := int64(1001), int64(4*rate)
+	f = measureTrial(t, f, at, trialSnapshot(total, 0))
+	for i := range 30 {
+		span, next := int64(4), int64(20)
+		if i >= 14 {
+			next = 32
+		}
+		if i%2 != 0 {
+			span, next = next, span
+		}
+		before := f.meter.trial.view.Estimated
+		for j := int64(1); j <= span; j++ {
+			at++
+			if j == span {
+				total += next * rate
+			}
+			f = measureTrial(t, f, at, trialSnapshot(total, 0))
+		}
+		v := f.meter.trial.view
+		steady := i >= 6 && i < 14 || i >= 20
+		if v.Learned || steady && v.Estimated-before != span {
+			t.Fatalf("cycle %d: %ds within a stream classified as a break: %+v", i, span, v)
+		}
+	}
+}
+
+func TestTrialHeartbeatPhaseJitter(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		times    []int64
+		periodic int64
+	}{
+		{"one second jitter", []int64{1, 17, 30, 46, 62}, 2},
+		{"irregular actions", []int64{1, 17, 27, 46, 62}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := measureTrial(t, trialFrame(), 1000, trialSnapshot(0, 0))
+			var total int64
+			for i := int64(1); i <= 62; i++ {
+				if slices.Contains(tc.times, i) {
+					total += 80
+				}
+				f = measureTrial(t, f, 1000+i, trialSnapshot(total, 0))
+			}
+			if v := f.meter.trial.view; v.Periodic != tc.periodic || v.Estimated != 0 {
+				t.Fatalf("unexpected heartbeat classification: %+v", v)
+			}
+		})
 	}
 }

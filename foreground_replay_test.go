@@ -123,6 +123,20 @@ func TestForegroundReplay(t *testing.T) {
 					}
 				}
 				t.Logf("%s foreground=%d estimated=%d missed=%d excess=%d", meter.name, len(clips[name]), len(meter.seconds), missed, excess)
+				// Check both errors independently. Overcharging while the
+				// screen is locked cannot cancel missed foreground seconds.
+				if meter.name == "trial" {
+					switch name {
+					case "continuous":
+						if missed > 30 || excess != 0 {
+							t.Error("unexpected loss of regular playback")
+						}
+					case "mixed":
+						if missed > 40 || excess > 5 {
+							t.Error("unexpected error across foreground transitions")
+						}
+					}
+				}
 			}
 		})
 	}

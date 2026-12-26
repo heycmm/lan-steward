@@ -58,7 +58,7 @@ func nativeSample(item allowance, d usage.Delta, now int64, prev activity) (allo
 	// Only a comparable video row (including a stable zero delta) can bridge
 	// buffered playback. A missing or reset counter breaks that evidence.
 	if elapsed != quota.SampleSeconds || !d.VideoPresent {
-		prev.anchor, prev.PendingSeconds = 0, 0
+		prev.anchor, prev.PendingSeconds, prev.videoAt = 0, 0, 0
 	}
 	next, live := samplePolicyWindow(item, o, now, elapsed, prev)
 	next.Policy = p
