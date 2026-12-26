@@ -119,6 +119,7 @@ def run(args):
                 page.screenshot(path=str(pathlib.Path(args.screenshots)/f"quota-{width}.png"))
             if not args.baseline:
                 verify_compact(page,origin,card,width,mutations,errors)
+                verify_reward_search(context.new_page(),origin)
             context.close()
         if not args.baseline:
             observe=copy.deepcopy(PLAN)
@@ -142,6 +143,43 @@ def run(args):
             context.close()
         browser.close()
     server.shutdown()
+
+def verify_reward_search(page,origin):
+    plan=copy.deepcopy(PLAN)
+    plan["time_plans"]=True
+    item=plan["policies"][2]
+    item["state"]["day"]=time.strftime("%Y-%m-%d",time.gmtime(NOW+8*3600))
+    apps=[f"受管应用-{i}" for i in range(606)]+["腾讯视频","Bilibili"]
+    item["time_plan"]=dict(apps=apps,version="b"*64,cap_seconds=3600,bonus_seconds=0,
+        daily_seconds=10800,session_seconds=2100,restricted=False,boundary=0)
+    mutations=[]
+    mock(page,mutations,plan)
+    page.goto(origin+"/#rewards?client=192.0.2.2&policy=native-0")
+    page.get_by_role("button",name="设置计划").click()
+    dialog=page.get_by_role("dialog")
+    dialog.get_by_role("button",name="自动奖励 · 0").click()
+    dialog.get_by_role("button",name="添加奖励规则").click()
+    search=dialog.get_by_role("searchbox",name="搜索视频应用")
+    selection=dialog.get_by_role("combobox",name="视频应用")
+    search.fill("受管应用-60")
+    expect(selection.locator("option")).to_have_count(8)
+    expect(selection).to_have_value("")
+    search.fill("  bILi ")
+    expect(dialog.get_by_role("button",name="核对设置")).to_be_disabled()
+    dialog.get_by_role("button",name="Bilibili",exact=True).click()
+    expect(search).to_have_value("")
+    expect(selection).to_have_value("Bilibili")
+    search.fill("没有这个应用")
+    expect(dialog.get_by_text("没有匹配的受管应用",exact=False)).to_be_visible()
+    expect(dialog.get_by_text("当前选择 · Bilibili")).to_be_visible()
+    search.fill("视频")
+    expect(dialog.get_by_text("当前选择 · Bilibili")).to_be_visible()
+    assert_layout(page)
+    dialog.get_by_role("button",name="腾讯视频",exact=True).click()
+    dialog.get_by_role("button",name="核对设置").click()
+    expect(dialog.get_by_text("腾讯视频",exact=False)).to_be_visible()
+    assert not mutations, mutations
+    print("reward search: 608 apps, exact selection, no accidental change or write PASS")
 
 def verify_compact(page,origin,card,width,mutations,errors):
     assert_layout(page)
