@@ -101,7 +101,9 @@ func TestDomainBlocksRollbackWhenPersistFails(t *testing.T) {
 		cleanup = id
 		return nil
 	}
-	if err := os.Mkdir(".state", 0500); err != nil {
+	// A directory at the snapshot path makes the atomic rename fail even
+	// when the Linux image build runs tests as root.
+	if err := os.MkdirAll(domainBlocksFile, 0700); err != nil {
 		t.Fatal(err)
 	}
 	s := &service{native: []*nativeTimer{{nativeBinding: nativeBinding{Client: "192.168.31.244"}}}, router: &nativeSource{}}
