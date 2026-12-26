@@ -1,7 +1,7 @@
 import {Monitor} from 'lucide-react'
 import type {Device} from './shared'
 
-type DevicePage='overview'|'library'|'tools'|'quotas'
+type DevicePage='overview'|'library'|'tools'|'quotas'|'rewards'
 export function deviceLink(page:DevicePage,ip:string):string {
   return '#'+page+'?client='+encodeURIComponent(ip)
 }

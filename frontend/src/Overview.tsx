@@ -65,7 +65,7 @@ export function Overview({state:st,quota:q,devices,gateway,stamp,selectedClient}
   </div>
 }
 
-export function Devices({devices,captured,refresh,notify,lanAccess,nativeClients,observeOnly}:{devices:Device[];observeOnly?:boolean;nativeClients:string[];lanAccess:boolean;captured:number;refresh:()=>void;notify:Notify}){
+export function Devices({devices,captured,refresh,notify,lanAccess,nativeClients,observeOnly,canPlan}:{devices:Device[];canPlan:boolean;observeOnly?:boolean;nativeClients:string[];lanAccess:boolean;captured:number;refresh:()=>void;notify:Notify}){
   const [query,search]=useState(''), [filter,setFilter]=useState<'all'|'managed'|'ordinary'>('all'),[editing,edit]=useState(''),[draft,change]=useState(''),[busy,setBusy]=useState(false)
   const tabs={all:'全部',managed:lanAccess?'受管':'已接入',ordinary:lanAccess?'未受管':'未接入'}
   const term=query.trim().toLowerCase()
@@ -99,6 +99,7 @@ export function Devices({devices,captured,refresh,notify,lanAccess,nativeClients
         <span className={'tag '+(d.managed?'good':'idle')}>{nativeClients.includes(d.ip)?'爱快':d.managed?tabs.managed:tabs.ordinary}</span>
         {d.managed?<div className="device-actions">
           <a className="link" href={deviceLink('quotas',d.ip)}>{observeOnly?'查看观察':'查看配额'}</a>
+          {canPlan&&<a className="link" href={deviceLink('rewards',d.ip)}>时段与奖励</a>}
           {observeOnly?<a className="link" href={deviceLink('overview',d.ip)}>活跃概览</a>:nativeClients.includes(d.ip)?<a className="link" href={deviceLink('overview',d.ip)}>爱快策略</a>:<>
             <a className="link" href={deviceLink('library',d.ip)}>应用拦截</a>
             <a className="link" href={deviceLink('tools',d.ip)}>设备策略</a>

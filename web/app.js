@@ -768,7 +768,7 @@ byId("updates").onclick=()=>{
 };
 /** @typedef {{id:string,clients:string[],apps:string[],daily_seconds:number,session_seconds:number,rest_seconds:number,clock:"elapsed"|"traffic",threshold_bps:number,enabled:boolean,video_app?:string,video_gap_seconds?:number}} QuotaPolicy */
 /** @typedef {{rule_id:number,confirmed:boolean,trial?:{charged_seconds:number,estimated_seconds:number,missing_seconds:number},protocols:string[],groups:string[],group_details?:{name:string,members:string[]}[]}} NativeScope */
-/** @typedef {{policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:NativeScope,conflict:boolean}} Quota */
+/** @typedef {{time_plan?:{daily_seconds:number,session_seconds:number,bonus_seconds:number},policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:NativeScope,conflict:boolean}} Quota */
 /** @typedef {{mode:"gateway"|"preview",meter:"ebpf"|"packet"|"off",observe_only?:boolean,standby?:boolean,inspection?:{enabled:boolean,ready:boolean,identified:number,tracked:number},server_time:number,healthy:boolean,last_sample:number,error:string,clients:string[],apps:string[],policies:Quota[]}} QuotaPlan */
 /** @type {QuotaPlan} */
 let quotaPlan;
@@ -808,9 +808,15 @@ function restrictionSummary(item) {
   return targets.length ? "已确认 DNS 拦截及 "+targets.join("、") : "仅限制 DNS 查询，暂无可单独限制的连接或目标地址";
 }
 
+/** @param {Quota} item */
+function activeLimits(item) {
+  const time=item.time_plan;
+  return time ? {...item.policy,daily_seconds:time.daily_seconds,session_seconds:time.session_seconds} : item.policy;
+}
+
 /** @param {HTMLElement} card @param {Quota} item */
 function tickQuota(card,item) {
-  const {policy:p,state:s,reason,confirmed}=item;
+  const {state:s,reason,confirmed}=item,p=activeLimits(item);
   const field=name=>card.querySelector('[data-field="'+name+'"]');
   const now=quotaNow();
   const counting=p.enabled && p.clock==="elapsed" && s.deadline>0 && !reason;
@@ -821,8 +827,9 @@ function tickQuota(card,item) {
   card.querySelectorAll("progress")[1].value=used;
   const preview=quotaPlan.mode==="preview";
   let status="已启用";
-  let detail=p.session_seconds ? "每段 "+p.session_seconds/60+" 分钟，休息 "+p.rest_seconds/60+" 分钟" : "仅限制每日总额";
+  let detail=p.session_seconds ? "每段 "+p.session_seconds/60+" 分钟，休息 "+p.rest_seconds/60+" 分钟" : p.daily_seconds ? "仅限制每日总额" : "仅按时段控制";
   if (!p.enabled) status=s.frozen?"倒计时已冻结":"已停用";
+  else if (reason==="schedule") status="当前时段禁用";
   else if (reason==="daily") status="已达每日上限";
   else if (reason==="rest") status=s.rest_until>now ? "休息中 · "+duration(s.rest_until-now) : s.rest_until ? "等待更新" : "等待开始休息";
   else if (preview) status="模拟启用";
@@ -833,6 +840,7 @@ function tickQuota(card,item) {
   else if (p.clock==="elapsed" && p.session_seconds) status="等待首次命中";
   if (p.enabled && reason) detail=restrictionSummary(item);
   field("execution").textContent=quotaPlan.observe_only?"仅统计网络活跃时间":detail;
+  if (item.time_plan?.bonus_seconds) field("execution").textContent+=" · 今日加时 "+item.time_plan.bonus_seconds/60+" 分钟";
   field("execution").classList.toggle("warning",!!reason && !preview && !confirmed);
   field("status").textContent=status;
   field("status").classList.toggle("live",p.enabled && !reason && !preview && quotaPlan.healthy && quotaPlan.meter!=="off");
@@ -853,7 +861,7 @@ const nativeScopeNote="如需调整设备或协议，请登录管理后台编辑
 
 /** @param {Quota} item */
 function quotaCard(item) {
-  const {policy:p,state:s}=item;
+  const {state:s}=item,p=activeLimits(item);
   const card=byId("quota-card").content.firstElementChild.cloneNode(true);
   card.dataset.policy=p.id;
   const field=name=>card.querySelector('[data-field="'+name+'"]');

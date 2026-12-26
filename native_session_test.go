@@ -457,3 +457,59 @@ func TestNativeSessionWeakReportAfterPause(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeRewardsRequireMatchingConfirmedApplication(t *testing.T) {
+	item := nativeTestAllowance()
+	item.Policy.Clients = item.Policy.Clients[:1]
+	item.Policy.Plan = rewardPlan()
+	n := nativeTimer{scope: usage.NewScope([]string{"Video", "Other"})}
+	n.Session = &sessionConfig{Mode: sessionEnforce, MinBytes: 131072}
+	var live activity
+	start := int64(1797120000)
+	var device, video, other int64
+	for i := int64(0); i <= 7; i++ {
+		if i > 0 {
+			other += 200000
+			device += 200000
+		}
+		if i >= 2 {
+			video += 200000
+			device += 200000
+		}
+		snapshot := usage.Snapshot{Online: true, OnlineSince: 90, DeviceValid: true, DeviceBytes: device, Apps: []usage.App{{ID: 7, Name: "Video", Total: video}, {ID: 8, Name: "Other", Total: other}}}
+		item, live = readSample(t, &n, item, snapshot, start+i, live)
+		if i == 2 && (item.State.Used != 2 || item.State.Rewards != nil) {
+			t.Fatal("another app's confirmed time credited an unconfirmed first hit")
+		}
+		if i == 3 && (item.State.Rewards == nil || len(item.State.Rewards.Entries) != 0 || item.State.Rewards.Progress[0].Seconds != 1) {
+			t.Fatal("shared time counted twice", item.State)
+		}
+	}
+	if item.State.Rewards == nil || len(item.State.Rewards.Entries) != 1 || item.State.Rewards.Entries[0].At != start+4 || item.State.Used != 7 {
+		t.Fatal("incorrect confirmed reward", item.State)
+	}
+}
+
+func TestNativeRewardFinishesTheConfirmedBatch(t *testing.T) {
+	f := trialFrame()
+	f.item.Policy.Plan = rewardPlan()
+	p := &f.item.Policy
+	p.Plan.Rules[0].App = "Video"
+	p.Plan.Rules[0].Threshold = 1
+	p.SessionSeconds = 1
+	p.DailySeconds = 1
+	p.RestSeconds = 8
+	plan := nativePlan{scope: usage.NewScope([]string{"Video"}), session: &sessionConfig{Mode: sessionEnforce, MinBytes: 1024}}
+	for i := int64(0); i <= 2; i++ {
+		cur := usage.Snapshot{Online: true, OnlineSince: 100, DeviceValid: true, DeviceBytes: i * 200000, Apps: []usage.App{{Name: "Video", ID: 7, Total: i * 200000}}}
+		var err error
+		f, err = f.measure(plan, cur, 1000+i)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := f.item.State
+	if s.Used != 2 || s.EstimatedToday != 2 || s.SessionUsed != 2 || s.Pending || s.Rewards == nil || len(s.Rewards.Entries) != 1 || f.meter.run.view.ChargedSeconds != 2 {
+		t.Fatalf("confirmed time clipped after a last-second credit: %+v", s)
+	}
+}

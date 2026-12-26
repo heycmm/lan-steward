@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 )
 
 type usageView struct {
+	TimePlan       *timePlanView  `json:"time_plan,omitempty"`
 	Session        *localStatus   `json:"session,omitempty"`
 	Native         *nativeStatus  `json:"native,omitempty"`
 	Activity       *activity      `json:"activity,omitempty"`
@@ -27,6 +29,7 @@ type usageView struct {
 	Confirmed      bool           `json:"confirmed"`
 }
 type quotaView struct {
+	TimePlans        bool             `json:"time_plans,omitempty"`
 	Standby          bool             `json:"standby,omitempty"`
 	ObserveOnly      bool             `json:"observe_only,omitempty"`
 	Standalone       bool             `json:"standalone,omitempty"`
@@ -53,7 +56,7 @@ func (s *service) usageView() quotaView {
 	s.mu.Lock()
 	idx := s.index
 	s.mu.Unlock()
-	v := quotaView{Standby: s.standby(), ObserveOnly: observeOnly(), Standalone: standalone(), LocalSessionMode: q.local.Mode, ConnectionOnly: q.local.connectionOnly, SampleSeconds: quota.SampleSeconds, ServerTime: now, Mode: "gateway", Meter: q.mode, Clients: s.cfg.Clients, Policies: []usageView{}, Error: q.err, LastSample: q.last}
+	v := quotaView{TimePlans: !observeOnly(), Standby: s.standby(), ObserveOnly: observeOnly(), Standalone: standalone(), LocalSessionMode: q.local.Mode, ConnectionOnly: q.local.connectionOnly, SampleSeconds: quota.SampleSeconds, ServerTime: now, Mode: "gateway", Meter: q.mode, Clients: s.cfg.Clients, Policies: []usageView{}, Error: q.err, LastSample: q.last}
 	if s.demo || s.preview {
 		v.Mode = "preview"
 	}
@@ -85,8 +88,13 @@ func (s *service) usageView() quotaView {
 		}
 	}
 	for _, a := range q.items {
+		a.State = quota.Tick(a.Policy, a.State, now)
+		var plan *timePlanView
+		if !v.ObserveOnly {
+			plan = planView(a, s.timerFor(a.Policy.ID), idx, now)
+		}
 		reason := quota.Reason(a.Policy, a.State, now)
-		active := reason != "" && q.confirmed && !a.State.Pending && !a.Conflict && (a.State.RestUntil > now || a.Policy.DailySeconds > 0 && a.State.Used >= a.Policy.DailySeconds)
+		active := reason != "" && q.confirmed && !a.State.Pending && !a.Conflict
 		var native *nativeStatus
 		if n := s.timerFor(a.Policy.ID); n != nil {
 			view := n.status(now)
@@ -133,7 +141,7 @@ func (s *service) usageView() quotaView {
 				active = false
 			}
 		}
-		v.Policies = append(v.Policies, usageView{Session: session, Native: native, Activity: live, AppConnections: appConnections, AppFlows: appFlows, FlowCount: count, Conflict: a.Conflict, Policy: a.Policy, State: a.State, Reason: reason, Confirmed: active})
+		v.Policies = append(v.Policies, usageView{TimePlan: plan, Session: session, Native: native, Activity: live, AppConnections: appConnections, AppFlows: appFlows, FlowCount: count, Conflict: a.Conflict, Policy: a.Policy, State: a.State, Reason: reason, Confirmed: active})
 		if native != nil {
 			continue
 		}
@@ -151,17 +159,17 @@ func (s *service) usageView() quotaView {
 	return v
 }
 
-func (s *service) editQuota(action string, p quota.Policy, restUntil int64) error {
-	n := s.timerFor(p.ID)
+func (s *service) editQuota(change quotaChange) error {
+	n := s.timerFor(change.policy.ID)
 	if n == nil {
-		return s.saveEdit(action, p, restUntil)
+		return s.commitEdit(change)
 	}
 	n.op.Lock()
 	defer n.op.Unlock()
 	if n.pendingEdit != nil {
 		return errors.New("正在核对上一次爱快规则保存结果，请稍后刷新")
 	}
-	if err := s.saveEdit(action, p, restUntil); err != nil {
+	if err := s.commitEdit(change); err != nil {
 		return err
 	}
 	if err := s.syncNative(context.Background(), n); err != nil {
@@ -170,7 +178,8 @@ func (s *service) editQuota(action string, p quota.Policy, restUntil int64) erro
 	return nil
 }
 
-func (s *service) saveEdit(action string, p quota.Policy, restUntil int64) error {
+func (s *service) commitEdit(change quotaChange) error {
+	action, p, restUntil := change.action, change.policy, change.until
 	q := s.usage
 	if !s.isNative(p.ID) && q.mode == "off" && !s.demo && !s.preview {
 		return errors.New("当前未启用流量采集，请检查网关的 STEWARD_METER 设置")
@@ -185,12 +194,32 @@ func (s *service) saveEdit(action string, p quota.Policy, restUntil int64) error
 	if pos < 0 && (p.ID != "" || action != "save") {
 		return errors.New("找不到配额，请刷新")
 	}
+	n := s.timerFor(p.ID)
+	if change.version != "" && (pos < 0 || change.version != planVersion(next[pos], n)) {
+		return errors.New("配额、应用范围或奖励记录已变化，请刷新后重新核对")
+	}
+	if pos >= 0 && action == "save" {
+		old := next[pos]
+		if p.Plan == nil {
+			// Older clients may still edit ordinary limits without a plan field.
+			p.Plan = old.Policy.Plan
+		} else if change.version == "" && !reflect.DeepEqual(p.Plan, old.Policy.Plan) {
+			return errors.New("修改时段或奖励需要提供当前配额版本，请刷新")
+		}
+		if !slices.Equal(old.Policy.Clients, p.Clients) && (old.Policy.Plan != nil || old.State.Rewards != nil) {
+			return errors.New("已配置计划或有奖励记录，请为其他设备单独创建配额")
+		}
+		if old.Conflict && !reflect.DeepEqual(old.Policy.Plan, p.Plan) {
+			return errors.New("设备身份冲突，请先核对地址")
+		}
+	}
 	if s.isNative(p.ID) && pos >= 0 {
 		old := next[pos].Policy
 		if action == "delete" || action == "save" && (!slices.Equal(old.Apps, p.Apps) || !slices.Equal(old.Clients, p.Clients) || old.VideoApp != "" && old.Clock != p.Clock || old.VideoApp != p.VideoApp) {
 			return errors.New("爱快绑定的设备、协议和已有视频估算应用不可在本地修改或删除")
 		}
 	}
+	resetMeter := true
 	switch action {
 	case "save":
 		if pos < 0 {
@@ -198,6 +227,11 @@ func (s *service) saveEdit(action string, p quota.Policy, restUntil int64) error
 		}
 		if err := validatePolicy(p); err != nil {
 			return err
+		}
+		if p.Plan != nil && p.Enabled {
+			if err := validateRewardApps(p, rewardApps(p, n, s.index)); err != nil {
+				return err
+			}
 		}
 		if pos < 0 {
 			next = append(next, allowance{Policy: p, State: quota.Tick(p, quota.State{}, now)})
@@ -210,6 +244,23 @@ func (s *service) saveEdit(action string, p quota.Policy, restUntil int64) error
 			next[pos].State = quota.Reconfigure(old.Policy, p, old.State, now)
 			next[pos].Policy = p
 		}
+	case "reward", "revoke":
+		a := next[pos]
+		if observeOnly() || a.Conflict || change.version == "" || n != nil && !n.view.Confirmed {
+			return errors.New("仅可为身份和限制状态已核对的正式配额调整奖励")
+		}
+		var err error
+		if action == "reward" {
+			next[pos].State, err = quota.Give(a.Policy, a.State, now, change.award)
+		} else {
+			next[pos].State, err = quota.Revoke(a.Policy, a.State, now, change.award.Day, change.revokeID)
+		}
+		if err != nil {
+			return err
+		}
+		// A credit that leaves access unchanged must not discard a valid
+		// in-flight confirmation or the device's comparison history.
+		resetMeter = quota.Reason(a.Policy, a.State, now) != quota.Reason(a.Policy, next[pos].State, now)
 	case "resume":
 		a := next[pos]
 		confirmed := q.confirmed && !a.Conflict
@@ -241,11 +292,14 @@ func (s *service) saveEdit(action string, p quota.Policy, restUntil int64) error
 	if err := s.reconcile(next, now, true); err != nil {
 		return err
 	}
+	if !resetMeter {
+		return nil
+	}
 	if n := s.timerFor(p.ID); n != nil {
 		n.meter = nativeMeter{}
 		n.nextPoll = time.Time{}
 	}
-	if action == "save" || action == "delete" {
+	if action == "save" || action == "delete" || action == "reward" || action == "revoke" {
 		delete(q.sessions, p.ID)
 		delete(q.activity, p.ID)
 	}
@@ -273,38 +327,16 @@ func (s *service) quotasHTTP(w http.ResponseWriter, r *http.Request) {
 		action := r.PathValue("action")
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
 		d.DisallowUnknownFields()
-		var p quota.Policy
-		var restUntil int64
-		if action == "save" {
-			if d.Decode(&p) != nil {
-				http.Error(w, "请检查配额字段", 400)
-				return
-			}
-		} else if action == "resume" {
-			var target struct {
-				ID    string `json:"id"`
-				Until int64  `json:"rest_until"`
-			}
-			if d.Decode(&target) != nil || target.ID == "" || target.Until <= 0 {
-				http.Error(w, "请提供配额编号和当前休息截止时间", 400)
-				return
-			}
-			p.ID, restUntil = target.ID, target.Until
-		} else {
-			var input struct {
-				ID string `json:"id"`
-			}
-			if d.Decode(&input) != nil || input.ID == "" {
-				http.Error(w, "缺少配额编号", 400)
-				return
-			}
-			p.ID = input.ID
+		change, err := readChange(action, d)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		if d.Decode(new(any)) != io.EOF {
 			http.Error(w, "配额请求包含多余内容", 400)
 			return
 		}
-		if err := s.editQuota(action, p, restUntil); err != nil {
+		if err := s.editQuota(change); err != nil {
 			http.Error(w, err.Error(), 409)
 			return
 		}

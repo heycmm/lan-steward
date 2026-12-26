@@ -21,6 +21,7 @@ const (
 var beijing = time.FixedZone("Asia/Shanghai", 8*60*60)
 
 type Policy struct {
+	Plan            *Plan    `json:"plan,omitempty"`
 	VideoApp        string   `json:"video_app,omitempty"`
 	VideoGapSeconds int64    `json:"video_gap_seconds,omitempty"`
 	ID              string   `json:"id"`
@@ -35,10 +36,11 @@ type Policy struct {
 }
 
 type State struct {
-	EstimatedToday   int64 `json:"estimated_today"`
-	EstimatedSession int64 `json:"estimated_session"`
-	Used             int64 `json:"used"`
-	SessionUsed      int64 `json:"session_used"`
+	Rewards          *Ledger `json:"rewards,omitempty"`
+	EstimatedToday   int64   `json:"estimated_today"`
+	EstimatedSession int64   `json:"estimated_session"`
+	Used             int64   `json:"used"`
+	SessionUsed      int64   `json:"session_used"`
 	// Keep measured activity separate from wall time when switching clocks.
 	ElapsedActive int64  `json:"elapsed_active,omitempty"`
 	LastCharged   int64  `json:"last_charged"`
@@ -53,15 +55,15 @@ type State struct {
 }
 
 func Validate(p Policy) error {
-	if p.DailySeconds == 0 && p.SessionSeconds == 0 {
-		return errors.New("请设置每日上限或单次使用时长")
+	if p.DailySeconds == 0 && p.SessionSeconds == 0 && (p.Plan == nil || len(p.Plan.Windows) == 0) {
+		return errors.New("请设置每日上限、单次使用时长或使用时段")
 	}
 	return validateFields(p)
 }
 
 // ValidateObservation permits only unbounded activity counters.
 func ValidateObservation(p Policy) error {
-	if p.DailySeconds != 0 || p.SessionSeconds != 0 || p.RestSeconds != 0 || p.Clock != ClockTraffic || p.VideoApp != "" {
+	if p.Plan != nil || p.DailySeconds != 0 || p.SessionSeconds != 0 || p.RestSeconds != 0 || p.Clock != ClockTraffic || p.VideoApp != "" {
 		return errors.New("观察模式只允许无上限、无休息的活跃计时")
 	}
 	return validateFields(p)
@@ -105,11 +107,11 @@ func validateFields(p Policy) error {
 	case p.ThresholdBPS < 0 || p.ThresholdBPS > 1_000_000_000:
 		return errors.New("活跃阈值应为 0 到 1000000000 字节每秒")
 	}
-	return nil
+	return validatePlan(p)
 }
 
 func exhausted(p Policy, s State) bool {
-	return p.DailySeconds > 0 && s.Used >= p.DailySeconds
+	return p.DailySeconds > 0 && s.Used >= Limits(p, s).Daily
 }
 
 func date(now int64) string {
@@ -119,6 +121,9 @@ func date(now int64) string {
 // Tick advances wall-clock deadlines without manufacturing a traffic sample.
 // A backward clock correction must not grant a fresh daily allowance.
 func Tick(p Policy, s State, now int64) State {
+	if s.Deadline > 0 && p.Enabled {
+		s.SessionUsed = max(s.SessionUsed, Limits(p, s).Session-max(0, s.Deadline-now))
+	}
 	if today := date(now); s.Day == "" {
 		s.Day = today
 	} else if today > s.Day {
@@ -126,13 +131,21 @@ func Tick(p Policy, s State, now int64) State {
 			s.SessionUsed, s.ElapsedActive, s.Deadline, s.Frozen = 0, 0, 0, false
 			s.EstimatedSession = 0
 		}
+		s = resetProgress(endSessionBonus(s, now))
 		s.Day, s.Used, s.LastCharged = today, 0, 0
+		if s.Deadline > 0 {
+			s.Deadline = now + max(0, Limits(p, s).Session-s.SessionUsed)
+		}
 		s.EstimatedToday = 0
 	} else if today < s.Day {
 		// A forward clock correction followed by a backward correction must
 		// not leave Day in the future and skip the next real midnight reset.
 		// Re-align the label without granting a fresh allowance.
+		s = resetProgress(endSessionBonus(s, now))
 		s.Day = today
+		if s.Deadline > 0 {
+			s.Deadline = now + max(0, Limits(p, s).Session-s.SessionUsed)
+		}
 	}
 	if s.RestUntil > 0 && now >= s.RestUntil {
 		s.RestUntil, s.SessionUsed, s.ElapsedActive = 0, 0, 0
@@ -141,10 +154,7 @@ func Tick(p Policy, s State, now int64) State {
 	if !p.Enabled || s.Pending || s.RestUntil > 0 {
 		return s
 	}
-	if s.Deadline > 0 {
-		s.SessionUsed = max(s.SessionUsed, p.SessionSeconds-max(0, s.Deadline-now))
-	}
-	if p.SessionSeconds > 0 && s.SessionUsed >= p.SessionSeconds {
+	if p.SessionSeconds > 0 && s.SessionUsed >= Limits(p, s).Session {
 		s.Pending = true
 	}
 	if s.Pending || exhausted(p, s) {
@@ -173,6 +183,9 @@ func Reason(p Policy, s State, now int64) string {
 	}
 	if until > now {
 		return "rest"
+	}
+	if blocked, _ := Schedule(p, now); blocked {
+		return "schedule"
 	}
 	return ""
 }
@@ -223,7 +236,7 @@ func sample(p Policy, s State, now, window, bytes int64, valid, fixed bool) Stat
 		return s
 	}
 	s = Tick(p, s, now)
-	if !p.Enabled || s.Pending || s.RestUntil > 0 || exhausted(p, s) {
+	if blocked, _ := Schedule(p, now); blocked || !p.Enabled || s.Pending || s.RestUntil > 0 || exhausted(p, s) {
 		s.LastSample = 0
 		return s
 	}
@@ -277,14 +290,17 @@ func applySample(p Policy, s State, now, step, window, bytes int64) State {
 		return s
 	}
 	if p.SessionSeconds > 0 && p.Clock == ClockElapsed && s.Deadline == 0 {
-		s.Deadline = now + p.SessionSeconds - s.SessionUsed
+		s.Deadline = now + Limits(p, s).Session - s.SessionUsed
 	}
-	charge := step
+	return chargeMeasured(p, s, now, step)
+}
+
+func chargeMeasured(p Policy, s State, now, charge int64) State {
 	if p.DailySeconds > 0 {
-		charge = min(charge, p.DailySeconds-s.Used)
+		charge = min(charge, Limits(p, s).Daily-s.Used)
 	}
 	if p.SessionSeconds > 0 && p.Clock == ClockTraffic {
-		charge = min(charge, p.SessionSeconds-s.SessionUsed)
+		charge = min(charge, Limits(p, s).Session-s.SessionUsed)
 		s.SessionUsed += charge
 	}
 	if charge > 0 {
@@ -325,7 +341,7 @@ func SettleSession(p Policy, s State, now, seconds int64) (State, int64) {
 }
 
 func settleObserved(p Policy, s State, now, seconds int64) (State, int64) {
-	if seconds <= 0 || seconds > 300 || !p.Enabled || p.Clock != ClockTraffic || s.Gap || s.Pending || s.RestUntil > 0 || s.LastSample != now || s.LastCharged >= now || s.Day != date(now) || exhausted(p, s) {
+	if blocked, _ := Schedule(p, now); blocked || seconds <= 0 || seconds > 300 || !p.Enabled || p.Clock != ClockTraffic || s.Gap || s.Pending || s.RestUntil > 0 || s.LastSample != now || s.LastCharged >= now || s.Day != date(now) || exhausted(p, s) {
 		return s, 0
 	}
 	next, n := creditEstimate(p, s, now, seconds)
@@ -337,10 +353,10 @@ func settleObserved(p Policy, s State, now, seconds int64) (State, int64) {
 
 func creditEstimate(p Policy, s State, now, charge int64) (State, int64) {
 	if p.DailySeconds > 0 {
-		charge = min(charge, p.DailySeconds-s.Used)
+		charge = min(charge, Limits(p, s).Daily-s.Used)
 	}
 	if p.SessionSeconds > 0 {
-		charge = min(charge, p.SessionSeconds-s.SessionUsed)
+		charge = min(charge, Limits(p, s).Session-s.SessionUsed)
 	}
 	if charge <= 0 {
 		return s, 0
@@ -368,6 +384,7 @@ func Rest(p Policy, s State, now int64) State {
 func Confirm(p Policy, s State, now int64) State {
 	s = Tick(p, s, now)
 	if p.Enabled && s.Pending {
+		s = endSessionBonus(s, now)
 		s.Pending, s.RestUntil, s.LastSample = false, now+p.RestSeconds, 0
 	}
 	return s
@@ -391,6 +408,7 @@ func EndRest(p Policy, s State, expected, now int64) (State, error) {
 // freezes a running countdown; network silence and process restarts do not.
 func Reconfigure(old, next Policy, s State, now int64) State {
 	s = Tick(old, s, now)
+	s = retainProgress(s, old, next)
 	running := s.Deadline > 0 || s.Frozen
 	if old.Enabled != next.Enabled || !slices.Equal(old.Clients, next.Clients) || !slices.Equal(old.Apps, next.Apps) {
 		s.LastSample = 0
@@ -405,12 +423,13 @@ func Reconfigure(old, next Policy, s State, now int64) State {
 	}
 	s.Deadline, s.Frozen = 0, false
 	if next.SessionSeconds == 0 {
+		s = endSessionBonus(s, now)
 		s.EstimatedSession = 0
 		s.ElapsedActive = 0
 		s.SessionUsed, s.RestUntil, s.Pending = 0, 0, false
 	} else if running && next.Clock == ClockElapsed && !s.Pending && s.RestUntil == 0 {
 		if next.Enabled {
-			s.Deadline = now + max(0, next.SessionSeconds-s.SessionUsed)
+			s.Deadline = now + max(0, Limits(next, s).Session-s.SessionUsed)
 		} else {
 			s.Frozen = true
 		}

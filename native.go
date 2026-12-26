@@ -253,6 +253,10 @@ func (s *service) tickNative(ctx context.Context, n *nativeTimer, origin time.Ti
 	desired := quota.Reason(a.Policy, a.State, at) != ""
 	if sampleErr == nil && !view.Online && view.Confirmed && !desired && !view.Enabled {
 		delay := 4 * time.Second
+		if a.Policy.Enabled && a.Policy.Plan != nil && len(a.Policy.Plan.Windows) > 0 {
+			// Never sleep across a schedule change while the device is offline.
+			delay = min(delay, time.Duration(60-at%60)*time.Second)
+		}
 		if a.State.Deadline > 0 {
 			if until := time.Unix(a.State.Deadline, 0).Sub(slot); until < delay {
 				delay = until

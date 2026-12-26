@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { Activity, ArrowLeft, Check, ChevronDown, ChevronRight, Coffee, Copy, Ellipsis, Monitor, Pause, Pencil, Play, Plus, Radio, RefreshCw, Search, Timer, Trash2, X } from "lucide-react";
+import { Gift, Activity, ArrowLeft, Check, ChevronDown, ChevronRight, Coffee, Copy, Ellipsis, Monitor, Pause, Pencil, Play, Plus, Radio, RefreshCw, Search, Timer, Trash2, X } from "lucide-react";
 import { duration as elapsed, message as errorText, fmt, request, post, type Device } from "./shared";
 import { RulePicker, type RuleEntry, type RuleGroup } from "./RulePicker";
 import { RuleEditor } from "./RuleEditor";
 import {policyLink} from "./DeviceTarget";
+import {effectivePolicy, rewardLink, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
 import "./quotas.css";
 
 type Props = {devices: Device[]; nativeClients:string[]; lanAccess:boolean; initialClient: string; initialPolicy?:string; notify: (message: string) => void};
 export type VideoPolicy={video_app?:string;video_gap_seconds?:number};
-type Policy = VideoPolicy & {
+export type Policy = VideoPolicy & {
+  plan?:TimePlan;
   id: string; enabled: boolean; clients: string[]; apps: string[]; clock: "elapsed"|"traffic";
   daily_seconds: number; session_seconds: number; rest_seconds: number; threshold_bps: number;
 };
@@ -48,10 +50,12 @@ export type NetworkActivity={at:number;bytes:number;apps:AppActivity[];history:s
 export type Item = Coverage & LocalSession & {
   native?:NativeRule;
   activity?:NetworkActivity;
-  policy: Policy; confirmed: boolean; reason: ""|"daily"|"rest"; flows: number; conflict: boolean;
-  state: TrafficSample & {day?: string; used: number; session_used: number; deadline: number; gaps: number};
+  time_plan?:PlanStatus;
+  policy: Policy; confirmed: boolean; reason: ""|"daily"|"rest"|"schedule"; flows: number; conflict: boolean;
+  state: TrafficSample & {rewards?:Ledger; day?: string; used: number; session_used: number; deadline: number; gaps: number};
 };
 export type Snapshot = LocalOptions & {
+  time_plans?:boolean;
   inspection?: Inspection;
   sample_seconds?:number;
   mode: "gateway"|"preview"; meter: "ebpf"|"packet"|"off"; server_time: number;
@@ -242,7 +246,7 @@ export function NativeScope({native,target}:{native:NativeRule;target?:{id:strin
 const samePolicy = (a: Policy,b: Policy): boolean => sameSet(a.apps,b.apps) && sameSet(a.clients,b.clients) &&
   (a.video_app||"")===(b.video_app||"") && (a.video_gap_seconds??0)===(b.video_gap_seconds??0) &&
   a.clock===b.clock && a.daily_seconds===b.daily_seconds && a.session_seconds===b.session_seconds &&
-  a.rest_seconds===b.rest_seconds && a.threshold_bps===b.threshold_bps && a.enabled===b.enabled;
+  JSON.stringify(a.plan)===JSON.stringify(b.plan) && a.rest_seconds===b.rest_seconds && a.threshold_bps===b.threshold_bps && a.enabled===b.enabled;
 const toggle = (values:string[], key:string):string[] => values.includes(key) ? values.filter(v=>v!==key) : [...values,key];
 const merge = (values:string[], add:string[]):string[] => Array.from(new Set([...values,...add]));
 const macID = (value:string):string => value.replace(/[-:.\s]/g,"").toLowerCase();
@@ -260,13 +264,13 @@ function verifyResume(before:Item,start:number,after:Item,end:number):boolean {
   if(after.reason==="rest" || next.rest_until!==0 || (sameDay && next.used<prior.used))return false;
   if(next.deadline===0 && next.session_used===0)return true;
   // A fresh activity sample can start a new session before the readback.
-  if(next.last_sample<start || next.session_used<0 || next.session_used>=after.policy.session_seconds)return false;
+  if(next.last_sample<start || next.session_used<0 || next.session_used>=effectivePolicy(after).session_seconds)return false;
   if(after.policy.clock==="traffic")return next.deadline===0 && next.used-(sameDay?prior.used:0)>=next.session_used;
-  const began=next.deadline-after.policy.session_seconds;
+  const began=next.deadline-effectivePolicy(after).session_seconds;
   return began>=start && began<=end && next.session_used<=end-began;
 }
 
-function Modal({title,busy,close,children,compact=false}:{title:string; busy:boolean; close:()=>void; children:ReactNode;compact?:boolean}): JSX.Element {
+export function Modal({title,busy,close,children,compact=false}:{title:string; busy:boolean; close:()=>void; children:ReactNode;compact?:boolean}): JSX.Element {
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     const node=dialog.current!;
@@ -454,7 +458,7 @@ function Editor({plan,devices,categories,initial,busy,save,close,imported,lanAcc
     native?"":!p.clients.length?"请选择受管设备。":merged?mergeError:"",
     native?"":!p.apps.length?"请至少选择一个应用。":overlap&&observe?"此设备已观察 "+p.apps.find(app=>overlap.apps.includes(app))+"，请编辑原观察项。":overlap?"已有重复配额 · "+p.clients.find(ip=>overlap.clients.includes(ip))+" / "+p.apps.find(app=>overlap.apps.includes(app))+"。请调整选择或编辑原配额。":"",
     observe?"":parts.some(v=>!Number.isInteger(v)||v<0||v>86400)?"时长须在 0 至 1440 分钟内。":
-    !p.daily_seconds&&!p.session_seconds?"每日总额和每段时长至少保留一项。":
+    !p.daily_seconds&&!p.session_seconds&&!p.plan?.windows?.length?"请设置每日总额、每段时长或使用时段。":
     p.daily_seconds && p.session_seconds>p.daily_seconds?"每段时长不能超过每日总额。":
     p.session_seconds && !p.rest_seconds?"请设置休息时长。":
     !Number.isInteger(p.threshold_bps)||p.threshold_bps<0||p.threshold_bps>1e9?"阈值须为 0 至 10 亿之间的整数。":
@@ -574,7 +578,8 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
   item:Item;plan:Snapshot;devices:Device[];now:number;busy?:boolean;edit?:()=>void;
   toggleEnabled?:()=>void;confirm?:(action:Confirmation["action"])=>void;ordinal?:string;
 }): JSX.Element {
-  const {policy:p,state:s,reason,confirmed,conflict,app_flows}=item;
+  const {state:s,reason,confirmed,conflict,app_flows}=item;
+  const p=effectivePolicy(item);
   const observe=plan.observe_only===true;
   const first=devices.find(d=>d.ip===p.clients[0]);
   const preview=plan.mode==="preview";
@@ -590,7 +595,7 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
   const activity=enforce||batch ? (freshSample(timing,now)&&!s.gap&&s.last_sample===timing.last_sample?(enforce?"按会话计时":"按批次计时"):"等待有效采样"):
     p.clock==="traffic" && (native||plan.meter!=="off") ? trafficStatus(s,timing,now) : "";
   const status=!p.enabled ? (s.frozen?"倒计时冻结":"已停用") : conflict?"归属冲突":
-    reason==="daily"?"已达每日上限":stale?"正在更新休息状态":reason==="rest"?(s.rest_until>now?"休息中 · "+elapsed(s.rest_until-now):"即将休息"):
+    reason==="schedule"?"当前时段禁用":reason==="daily"?"已达每日上限":stale?"正在更新休息状态":reason==="rest"?(s.rest_until>now?"休息中 · "+elapsed(s.rest_until-now):"即将休息"):
     preview?"预览启用":native&&!native.ready?"爱快未就绪":running?(remaining?"倒计时中":"等待确认"):native&&!native.online?"设备离线":
     !native&&plan.meter==="off"?"计量关闭":!timing.healthy?"采样异常":
     p.session_seconds && p.clock==="elapsed"?"等待首次命中":activity || "已启用";
@@ -685,6 +690,7 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
         {!observe&&p.session_seconds>0&&<small>本段剩 {elapsed(remaining)}</small>}
       </div>
       {(conflict||(!preview&&reason&&!confirmed))&&<p className="lsq-warning">{conflict?"地址归属冲突，待核对 MAC。":"限时规则等待下发。"}</p>}
+      {!observe&&!!item.time_plan?.bonus_seconds&&<a className="compact-text" href={rewardLink(item)}>今日加时 +{item.time_plan.bonus_seconds/60} 分钟<ChevronRight size={14}/></a>}
       {!!s.estimated_today&&<small>今日含估算 {elapsed(s.estimated_today)}</small>}
       {native&&reason&&!preview&&<small className={!native.confirmed?"lsq-warning":""}>{ruleState(native)}</small>}
       {!native&&applied&&app_flows&&countDNSOnly(p.apps,item)>0&&<small className="lsq-warning">{countDNSOnly(p.apps,item)} 个应用仅 DNS</small>}
@@ -710,7 +716,7 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
     <TrafficDetails item={item} plan={plan} now={now}/>
     <SessionReport item={item} plan={plan} now={now}/>
     {native&&<TrialReport native={native} now={now}/>}
-    {!observe&&<p>{p.session_seconds ? (p.clock==="elapsed"?"固定倒计时":enforce?"按会话估算":"按活跃时间")+" · 休息 "+p.rest_seconds/60+" 分钟":"仅限每日总额"}
+    {!observe&&<p>{p.session_seconds ? (p.clock==="elapsed"?"固定倒计时":enforce?"按会话估算":"按活跃时间")+" · 休息 "+p.rest_seconds/60+" 分钟":p.daily_seconds?"仅限每日总额":"仅按时段控制"}
       {!enforce && (!item.activity || plan.sample_seconds!==1 || preview || plan.meter==="off") && " · 阈值 "+p.threshold_bps.toLocaleString("zh-CN")+" 字节/秒"}
       {p.daily_seconds>0 && " · 每日 "+elapsed(p.daily_seconds)}
       {running && remaining>0 && " · 预计 "+at(s.deadline)+" 开始休息"}
@@ -726,6 +732,7 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
         <button type="button" onClick={()=>{setCopied("");setDialog("scope")}}><Search size={18}/>查看 {label}</button>
         {direct?<button type="button" disabled={busy||conflict} onClick={()=>{setDialog(null);edit()}}><Pencil size={18}/>{observe?"调整应用":native?"编辑时间":"编辑配额"}</button>:
           <a className="compact-menu-link" href={href}><Pencil size={18}/>管理此{observe?"观察":"配额"}<ChevronRight size={16}/></a>}
+        {plan.time_plans&&!observe&&<a className="compact-menu-link" href={rewardLink(item)}><Gift size={18}/>时段与奖励<ChevronRight size={16}/></a>}
         <button type="button" disabled={!p.clients.length} onClick={()=>void copyAddresses()}><Copy size={18}/>复制 IP 地址</button>
         {copied&&<p role="status">{copied}</p>}{p.clients.length>0&&<small>{p.clients.join(" · ")}</small>}
         {direct&&confirm&&toggleEnabled&&<>
@@ -854,7 +861,7 @@ export function Quotas({devices,initialClient,initialPolicy="",notify,lanAccess,
           throw new Error("这次休息已结束或已变更，请重新核对。");
         }
         sent=false;
-        const body=action==="save"?p:action==="resume"?{id:p.id,rest_until:until}:{id:p.id};
+        const body=action==="save"?{...p,...(latest?.time_plan?{if_match:latest.time_plan.version}:{})}:action==="resume"?{id:p.id,rest_until:until}:{id:p.id};
         const result=await post<Snapshot>(endpoint+"/"+action,body);
         sent=true;
         const id=p.id||result.policies.find(i=>samePolicy(p,i.policy))?.policy.id;

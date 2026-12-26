@@ -54,6 +54,7 @@ type sessionView struct {
 type sessionRun struct {
 	view         sessionView
 	history      *session.History
+	confirmed    *confirmation
 	report       appReport
 	seconds      int64
 	silent       int64
@@ -187,5 +188,9 @@ func (r sessionRun) confirmWindow(hits []int64, at int64) (sessionRun, int64, er
 	default:
 		v.Status = "本批未达到会话门槛"
 	}
-	return sessionRun{view: v, history: &next}, added, nil
+	result := sessionRun{view: v, history: &next}
+	if added > 0 && r.history != nil {
+		result.confirmed = &confirmation{prior: r.history, hits: hits, seconds: r.seconds}
+	}
+	return result, added, nil
 }
