@@ -20,7 +20,7 @@ body:has(.re-editor[open]) {overflow:hidden}
   font-weight:600;min-height:44px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0
 }
 .re-editor>header button {width:44px;padding:0;border:0;background:var(--surface)}
-.re-editor>footer .re-primary {color:white;background:var(--brand);border-color:var(--brand)}
+.re-editor>footer .re-primary {color:var(--on-brand);background:var(--brand);border-color:var(--brand);border-radius:24px}
 .re-editor button:disabled {opacity:.48;cursor:not-allowed}
 .re-body {padding:14px 20px;overflow:auto;overscroll-behavior:contain;min-height:0}
 .re-body p {margin:0 0 10px}
@@ -40,4 +40,4 @@ body:has(.re-editor[open]) {overflow:hidden}
   .re-body {flex:1}
   .re-editor .rule-picker .rp-list {max-height:max(180px,calc(100dvh - 410px))}
 }
-:root[data-mode=dark] :is(.re-editor .re-primary,.lsq .re-open) {color:var(--surface)}
+:root[data-mode=dark] .lsq .re-open {color:var(--on-brand)}

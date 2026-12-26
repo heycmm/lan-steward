@@ -11,4 +11,6 @@
 !frontend/src/*.tsx
 !frontend/src/*.css
 !frontend/public/app-icon.svg
+!frontend/public/assets/kitten-router.svg
+!frontend/public/assets/kitten-star.svg
 !frontend/public/manifest.webmanifest

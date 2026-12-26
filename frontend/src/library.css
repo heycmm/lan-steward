@@ -126,8 +126,8 @@
 .lsl-impact small {margin-top:4px}
 .lsl .lsl-hosts {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-height:24vh;padding:12px 14px;border:1px solid var(--border);border-radius:10px;font:13px/1.55 ui-monospace,monospace}
 .lsl-actions {justify-content:flex-end;gap:12px;padding-top:5px}
-.lsl .lsl-primary {color:white;background:var(--lsl-blue);border-color:var(--lsl-blue)}
-.lsl .lsl-primary:hover:not(:disabled) {background:color-mix(in srgb,var(--lsl-blue) 84%,#000);color:white}
+.lsl .lsl-primary {color:var(--on-brand);background:var(--lsl-blue);border-color:var(--lsl-blue);border-radius:24px}
+.lsl .lsl-primary:hover:not(:disabled) {background:color-mix(in srgb,var(--lsl-blue) 88%,var(--ink));color:var(--on-brand)}
 @media(max-width:760px){
   .lsl-title {align-items:flex-start}
   .lsl-title button {padding-inline:10px}

@@ -1,5 +1,5 @@
 import {useRef,useState} from 'react'
-import {CalendarClock,ChevronRight,Gift,Plus,Settings2} from 'lucide-react'
+import {CalendarClock,ChevronRight,Clock3,Plus,Settings2,Sparkles} from 'lucide-react'
 import {dateTime,duration,message,post,request,type Device,type Notify} from './shared'
 import {Modal,type Item,type Snapshot} from './Quotas'
 import {deviceLink,policyLink} from './DeviceTarget'
@@ -114,7 +114,7 @@ function DailyWindows({item,now}:{item:Selection;now:number}){
   const minutes=beijing(now).getUTCHours()*60+beijing(now).getUTCMinutes()
   const block=p.mode==='block'
   return <section className="panel rw-stack">
-    <div className="rw-row"><h2>今日时段</h2><span className={'tag '+(item.time_plan.restricted?'':'good')}>{!item.policy.enabled?'已停用':item.time_plan.restricted?'时段禁用中':'时段内可用'}</span></div>
+    <div className="rw-row"><h2><Clock3 aria-hidden size={20}/>今日时段</h2><span className={'tag '+(!item.policy.enabled?'idle':item.time_plan.restricted?'warn':'good')}>{!item.policy.enabled?'已停用':item.time_plan.restricted?'时段禁用中':'时段内可用'}</span></div>
     <p>{!windows.length?'全天按配额使用':(block?'禁用 · ':'仅允许 · ')+windows.map(timeSpan).join('、')}</p>
     <div aria-label={'当前 '+clock(minutes)+'，绿色为可用时段'} className={'rw-timeline'+(block||!windows.length?' rw-inverse':'')}>
       {windows.map((w,i)=><span key={i} style={{left:w.start_minute/14.4+'%',width:(w.end_minute-w.start_minute)/14.4+'%'}}/>)}
@@ -131,7 +131,7 @@ function Goals({item,now}:{item:Selection;now:number}){
   const ledger=item.state.rewards
   const minute=beijing(now).getUTCHours()*60+beijing(now).getUTCMinutes()
   return <section className="panel rw-stack">
-    <div className="rw-row"><h2>自动奖励</h2><span>每日上限 {item.time_plan.cap_seconds/60} 分钟</span></div>
+    <div className="rw-row"><h2><Sparkles aria-hidden size={20}/>自动奖励</h2><span>每日上限 {item.time_plan.cap_seconds/60} 分钟</span></div>
     {!rules.length&&<p>在「设置计划」里选择视频应用、达标时间和延长分钟数，网关会在达标后自动加时。</p>}
     {rules.map(r=>{
       const grant=ledger?.entries?.find(g=>g.day===dateOf(now)&&g.rule_id===r.id)
@@ -153,8 +153,14 @@ function Goals({item,now}:{item:Selection;now:number}){
 function Balance({item}:{item:Selection}){
   const p=effectivePolicy(item),s=item.state,t=item.time_plan
   return <section className="rw-balance rw-stack">
-    <div className="rw-row"><strong>今日已奖励</strong><Gift size={28}/></div>
-    <div className="rw-count"><b>+{t.bonus_seconds/60}</b> 分钟 <span> / 上限 {t.cap_seconds/60} 分钟</span></div>
+    <div className="rw-award">
+      <div>
+        <strong>今日已奖励</strong>
+        <div className="rw-count"><b>+{t.bonus_seconds/60}</b> 分钟</div>
+        <span>上限 {t.cap_seconds/60} 分钟</span>
+      </div>
+      <img src="/assets/kitten-star.svg" width="130" height="109" alt=""/>
+    </div>
     <progress aria-label="今日已发加时" value={t.bonus_seconds} max={t.cap_seconds}/>
     <div className="rw-row">{!!p.daily_seconds&&<span>全天剩余 {duration(p.daily_seconds-s.used)}</span>}
       {!!p.session_seconds&&<span>本段剩余 {duration(p.session_seconds-s.session_used)}</span>}
@@ -205,7 +211,7 @@ export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:
           <div className="rw-stack">
             <Goals item={item} now={now}/>
             <section className="panel rw-stack">
-              <div className="rw-row"><h2>奖励记录</h2><CalendarClock size={20}/></div>
+              <h2><CalendarClock aria-hidden size={20}/>奖励记录</h2>
               {!entries.length&&<small>还没有奖励。这里将显示来源、发放时间和撤销情况。</small>}
               {entries.slice(0,limit).map(g=>{
                 const current=g.day===dateOf(now),ended=g.session_ended_at&&g.target==='session'

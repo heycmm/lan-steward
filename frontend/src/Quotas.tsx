@@ -690,7 +690,7 @@ export function Summary({item,plan,devices,now,busy=false,edit,toggleEnabled,con
         {!observe&&p.session_seconds>0&&<small>本段剩 {elapsed(remaining)}</small>}
       </div>
       {(conflict||(!preview&&reason&&!confirmed))&&<p className="lsq-warning">{conflict?"地址归属冲突，待核对 MAC。":"限时规则等待下发。"}</p>}
-      {!observe&&!!item.time_plan?.bonus_seconds&&<a className="compact-text" href={rewardLink(item)}>今日加时 +{item.time_plan.bonus_seconds/60} 分钟<ChevronRight size={14}/></a>}
+      {!observe&&!!item.time_plan?.bonus_seconds&&<a className="compact-text compact-earned" href={rewardLink(item)}><Gift size={15} aria-hidden/>今日加时 +{item.time_plan.bonus_seconds/60} 分钟<ChevronRight size={14}/></a>}
       {!!s.estimated_today&&<small>今日含估算 {elapsed(s.estimated_today)}</small>}
       {native&&reason&&!preview&&<small className={!native.confirmed?"lsq-warning":""}>{ruleState(native)}</small>}
       {!native&&applied&&app_flows&&countDNSOnly(p.apps,item)>0&&<small className="lsq-warning">{countDNSOnly(p.apps,item)} 个应用仅 DNS</small>}

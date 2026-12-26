@@ -150,7 +150,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
   return <div className="app">
     <aside className="sidebar">
       <Brand/>
-      <nav aria-label="主菜单">{links.map(({id,name,icon:Icon})=><a key={id} className={id==='library'||(observe&&id==='logs')?'break':''} aria-current={page===id?'page':undefined} href={'#'+id}><Icon size={19}/>{name}</a>)}</nav>
+      <nav aria-label="主菜单">{links.map(({id,name,icon:Icon})=><a key={id} className={id==='library'||(observe&&id==='logs')?'break':''} aria-current={page===id?'page':undefined} href={'#'+id}><span className="menu-icon"><Icon size={19}/></span>{name}</a>)}</nav>
       <div className="account">{apk}<div><span>{session.username[0].toUpperCase()}</span><strong>{session.username}<small>管理员</small></strong>{logout}</div></div>
     </aside>
     <div className="main">

@@ -11,8 +11,8 @@
 .lsm :is(input,button):disabled { opacity:.52;cursor:not-allowed; }
 .lsm :is(summary,input,button):focus-visible { outline:3px solid color-mix(in srgb,var(--brand) 45%,transparent); outline-offset:2px; }
 .lsm button:hover:not(:disabled),.lsm button[aria-pressed=true] { color:var(--brand); background:var(--lsm-light); border-color:var(--brand); }
-.lsm button.lsm-primary { color:#fff; background:var(--brand); border-color:var(--brand); }
-.lsm button.lsm-primary:hover:not(:disabled) { color:#fff; background:color-mix(in srgb,var(--brand) 85%,#000); }
+.lsm button.lsm-primary { color:var(--on-brand); background:var(--brand); border-color:var(--brand); border-radius:24px; }
+.lsm button.lsm-primary:hover:not(:disabled) { color:var(--on-brand); background:color-mix(in srgb,var(--brand) 88%,var(--ink)); }
 .lsm :is(.lsm-line,.lsm-buttons,.lsm-actions,.lsm-tabs,.lsm-row,.lsm-test,.lsm-error,.lsm-search,.lsm-dates small) { display:flex; align-items:center; gap:8px; min-width:0; }
 .lsm :is(.lsm-line,.lsm-buttons,.lsm-error,.lsm-dates small) { flex-wrap:wrap; }
 .lsm :is(.lsm-line,.lsm-row,.lsm-error) { justify-content:space-between; }
