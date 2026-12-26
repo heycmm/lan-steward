@@ -52,11 +52,12 @@ type sessionView struct {
 // History is immutable once published. Only the latest two complete reports
 // are retained; no addresses or application IDs go into the comparison log.
 type sessionRun struct {
-	view    sessionView
-	history *session.History
-	report  appReport
-	seconds int64
-	silent  int64
+	view         sessionView
+	history      *session.History
+	report       appReport
+	seconds      int64
+	silent       int64
+	leadingPause int64
 }
 
 func (r sessionRun) interrupted(reason string) sessionRun {
@@ -110,16 +111,11 @@ func (r sessionRun) observe(d usage.Delta, at, last, threshold int64) (sessionRu
 		return r.interrupted("上报中断，已清除候选"), 0, nil
 	}
 	if r.silent > 0 && r.report.peak == 0 {
-		// Device activity can resume before the application dump. Preserve
-		// a short pause as its own interval only immediately after a hit.
-		// A full minute already in history must not enter a second time.
+		// Device activity can resume before the application dump. Wait for
+		// that report before deciding whether to enter the pause in history.
 		previousHit := r.view.CandidateSeconds > 0 || r.view.LastAdded > 0
 		if previousHit && r.history != nil && r.view.LastReportAt == at-r.silent-1 {
-			next, err := r.quietInterval(r.silent)
-			if err != nil {
-				return next, 0, err
-			}
-			r = next
+			r.leadingPause = r.silent
 		}
 		r.seconds -= r.silent
 	}
@@ -137,6 +133,16 @@ func (r sessionRun) observe(d usage.Delta, at, last, threshold int64) (sessionRu
 	var hits []int64
 	if r.report.peak >= max(int64(sessionMinPeak), threshold) {
 		hits = d.Hits(r.view.MinBytes)
+	}
+	// A short pause and a weak report must not evict the previous hit
+	// as two separate misses. Drop the pause without charging it, unless
+	// a full minute passed without a hit or the report can confirm it.
+	if r.leadingPause > 0 && (len(hits) > 0 || r.leadingPause+r.seconds >= sessionQuietWindow) {
+		next, err := r.quietInterval(r.leadingPause)
+		if err != nil {
+			return next, 0, err
+		}
+		r = next
 	}
 	return r.confirmWindow(hits, at)
 }

@@ -407,3 +407,53 @@ func TestNativeSessionBetweenDownloads(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeSessionWeakReportAfterPause(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		pause, window, id, want int64
+	}{
+		{"one weak update", 4, 1, 77, 3},
+		{"delayed weak update", 4, 5, 77, 7},
+		{"under one minute", 54, 5, 77, 7},
+		{"full unconfirmed minute", 55, 5, 77, 0},
+		{"different download", 4, 5, 78, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := trialFrame()
+			plan := nativePlan{scope: usage.NewScope(f.item.Policy.Apps),
+				session: &sessionConfig{Mode: sessionEnforce, MinBytes: 128 << 10}}
+			last := 2 + tc.pause + tc.window
+			var video, other, device int64
+			for i := int64(0); i <= last; i++ {
+				switch {
+				case i == 1 || i == last && tc.id == 77:
+					video += 1 << 20
+					device += 1 << 20
+				case i == last:
+					other += 1 << 20
+					device += 1 << 20
+				case i > 1+tc.pause:
+					device += 1024
+					if i == last-1 {
+						video += tc.window * 1024
+					}
+				}
+				snapshot := trialSnapshot(video, other)
+				snapshot.DeviceBytes = device
+				var err error
+				f, err = f.measure(plan, snapshot, 1000+i)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i < last && f.item.State.Used != 0 {
+					t.Fatal("weak report confirmed usage", i)
+				}
+			}
+			v := f.meter.run.view
+			if v.Reports != 3 || v.EstimatedSeconds != tc.want || f.item.State.Used != tc.want {
+				t.Fatalf("want %ds without the leading pause, got %+v, used %d", tc.want, v, f.item.State.Used)
+			}
+		})
+	}
+}
