@@ -1,5 +1,5 @@
 import {useState,useEffect} from 'react'
-import {Activity, Check, ChevronDown, ChevronRight, Laptop, Pencil, Router, Search, Server, ShieldCheck, X} from 'lucide-react'
+import {Check, ChevronDown, ChevronRight, Laptop, Pencil, Router, Search, Server, ShieldCheck, X} from 'lucide-react'
 import {DeviceTarget,deviceLink} from './DeviceTarget'
 import {Summary,policyOrdinals,connectionScope,type Snapshot} from './Quotas'
 export type {Snapshot} from './Quotas'
@@ -36,8 +36,12 @@ export function Overview({state:st,quota:q,devices,gateway,stamp,selectedClient}
     <header className="heading today-heading"><h1>今日</h1><a href="#quotas" className="link">{observe?"管理观察":"管理配额"}<ChevronRight size={16}/></a></header>
     {(st.warning||q.error)&&<div role="alert">{[st.warning,q.error].filter(Boolean).join(' · ')}</div>}
     <section className="today-status">
-      <div><Activity size={19}/><b>{date}</b><span>{count} 台 / {items.length} 项</span>
-        <span className={'tag '+(status==='采样正常'?'good':'warn')}>{st.demo||st.preview?'预览 · ':''}{status}</span></div>
+      <div className="today-summary">
+        <img src="/assets/kitten-router.svg" alt="" width="78" height="66"/>
+        <div><b>{date}</b><span>{count} 台 / {items.length} 项</span>
+          <span className={'tag '+(status==='采样正常'?'good':'warn')}>{st.demo||st.preview?'预览 · ':''}{status}</span>
+        </div>
+      </div>
       <DeviceTarget page="overview" devices={devices} client={selectedClient} allowAll/>
     </section>
     <section className="lsq today-policies" aria-label={observe?"今日网络观察":"今日配额"}>
