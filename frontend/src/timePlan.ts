@@ -31,6 +31,21 @@ export function rewardLink(item:Item):string{
 export const id=():string=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
 export const beijing=(now:number):Date=>new Date((now+28800)*1000)
 export const dateOf=(now:number):string=>beijing(now).toISOString().slice(0,10)
+export function isToday(item:Item,now:number):boolean{
+  return Number.isSafeInteger(now)&&now>0&&now<8640000000000-28800&&item.state.day===dateOf(now)
+}
+export function todaySeconds(item:Item,now:number):number|null{
+  const seconds=item.state.used
+  return !item.conflict&&isToday(item,now)&&Number.isSafeInteger(seconds)&&seconds>=0&&seconds<=86400?seconds:null
+}
+export function sessionLeft(item:Item,now:number):number|null{
+  const {state:s,policy:p}=item
+  const limit=effectivePolicy(item).session_seconds
+  if(!p.enabled||!Number.isSafeInteger(limit)||limit<=0||item.conflict||item.reason||s.pending||s.gap||s.frozen||
+     item.native?.ready===false||!isToday(item,now))return null
+  if(p.clock==='elapsed'&&s.deadline>0)return Number.isSafeInteger(s.deadline)?Math.max(0,Math.min(limit,s.deadline-now)):null
+  return Number.isSafeInteger(s.session_used)&&s.session_used>=0?Math.max(0,limit-s.session_used):null
+}
 export const clock=(n:number):string=>[Math.floor(n/60),n%60].map(i=>String(i).padStart(2,'0')).join(':')
 export const timeSpan=(w:Period):string=>clock(w.start_minute)+'–'+clock(w.end_minute)
 export const daysLabel=(w:Period):string=>{

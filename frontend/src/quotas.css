@@ -259,13 +259,24 @@
 .lsq .compact-time { display:grid; flex:1 1 120px; min-width:0; gap:1px; }
 .lsq .compact-time strong { display:block; font-size:clamp(23px,6vw,30px); font-weight:670; letter-spacing:-.035em; line-height:1.18; overflow-wrap:anywhere; }
 .lsq .compact-time small { white-space:normal; }
-.lsq .compact-progress { display:none; flex-basis:100%; height:4px; border-radius:999px; background:linear-gradient(to right,var(--brand) var(--used),var(--tint) var(--used)); }
-.lsq .compact-time-arrow { color:var(--muted); margin-left:auto; }
+.lsq .compact-main { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding-block:6px; }
+.lsq .compact-main .compact-metrics { flex:1 1 176px; min-width:min(100%,170px); }
+.lsq .compact-main .compact-time { flex:1 1 102px; }
+.lsq .compact-ring svg,.lsq .compact-time small:nth-of-type(2) { color:var(--brand); }
 .lsq .compact-status { flex-wrap:wrap; justify-content:flex-start; }
-.lsq .compact-status button.lsq-state { background:var(--surface); padding:4px 8px; min-height:31px; line-height:1.35; }
+.lsq .compact-status small { white-space:nowrap; font-size:12px; }
+.lsq .compact-face .compact-status { gap:5px 8px; }
+.lsq .compact-face .compact-status button { min-height:40px; }
+.lsq .compact-face .compact-status .compact-earned { min-height:40px; }
+.lsq .compact-face .compact-links :is(a,button) { min-height:42px; }
+.lsq .compact-status button[aria-expanded=true] svg { transform:rotate(180deg); }
+.lsq .compact-samples { font-size:14px; }
+.lsq .compact-samples[open]>*+* { margin-top:10px; }
+.lsq .compact-links .compact-scope { font-size:14px; }
+.lsq .compact-links button[aria-expanded=true] svg { transform:rotate(180deg); }
+.lsq .compact-status button.lsq-state { background:var(--surface); padding:4px 8px; line-height:1.35; }
 .lsq .compact-status button.lsq-state.lsq-good { background:color-mix(in srgb,var(--good) 10%, var(--panel)); color:var(--good); }
 .lsq .compact-status button.lsq-state.lsq-warning { background:color-mix(in srgb,var(--warn) 10%,var(--panel)); color:var(--warn); }
-.lsq .compact-status small { white-space:normal; }
 .lsq .compact-links { flex-wrap:wrap; border-top:1px solid var(--border); margin-top:4px; }
 .lsq .compact-links .compact-text,.lsq .compact-addresses .compact-text { display:inline-flex; align-items:center; gap:4px; color:var(--brand); font-size:13px; font-weight:550; min-height:34px; }
 .lsq .compact-text.compact-earned { display:flex; align-items:center; width:fit-content; max-width:100%; color:var(--berry); background:var(--blush); border-radius:13px; padding:4px 9px; gap:5px; }
@@ -302,8 +313,7 @@
 @media (max-width:345px) {
   .lsq .compact-device-icon { display:none; }
   .lsq .compact-card-head { gap:4px; }
-  .lsq .compact-ring { display:none; }
-  .lsq .compact-progress { display:block; }
+  .lsq .compact-ring { width:46px; height:46px; padding:4px; }
 }
 .lsq .compact-meter { margin:7px 0 2px; }
 .lsq .compact-meter-detail { margin-bottom:9px; }
@@ -313,3 +323,7 @@
   .lsq .compact-face { gap:2px; }
   .lsq .compact-time { gap:0; }
 }
+.lsq .focus-tabs { display:flex; gap:4px; padding:4px; background:var(--tint); border-radius:24px; }
+.lsq .focus-tabs button { flex:1; min-height:40px; padding:6px 10px; border-radius:22px; border:0; color:var(--muted); background:transparent; font-weight:650; }
+.lsq .focus-tabs button[aria-pressed=true] { background:var(--brand); color:var(--on-brand,#fff); }
+.lsq .focus-tabs button:is(:focus-visible,:hover) { box-shadow:0 0 0 2px var(--border); }
