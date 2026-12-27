@@ -22,6 +22,3 @@
 .apk-info summary{cursor:pointer}
 @media(max-width:970px){.apk-grid{flex-direction:column;align-items:stretch}.apk-scan{width:100%}.apk-link{max-width:320px;margin:auto}}
 @media(max-width:640px){.apk-scan{display:none}.apk-info h2{font-size:19px}.apk-grid{padding:19px}}
-.sidebar .account a.download{padding-inline:12px;gap:8px;font-size:14px}
-.sidebar .download small,.more .download small{margin-left:auto;font-variant-numeric:tabular-nums}
-@media(max-width:390px){.top .tag .apk-ver{display:none}.top .tag{padding-inline:8px}}
