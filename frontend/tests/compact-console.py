@@ -127,6 +127,7 @@ def run(args):
                 verify_compact(page,origin,card,width,mutations,errors,args.screenshots)
                 verify_reward_search(context.new_page(),origin)
                 verify_rule_actions(context.new_page(),origin,width,args.screenshots)
+                verify_maintenance(context.new_page(),origin,width,args.screenshots)
             context.close()
         if not args.baseline:
             observe=copy.deepcopy(PLAN)
@@ -154,6 +155,62 @@ def run(args):
             context.close()
         browser.close()
     server.shutdown()
+
+def verify_maintenance(page,origin,width,screenshots):
+    writes=[];errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    mock(page,writes,copy.deepcopy(PLAN))
+    queue=dict(source="gateway",pending=[],approved=[],paused={},expires="")
+    job=dict(ready=True,enabled=True,status="idle",time="07:30",running=False,lastAt="",nextAt="")
+    tasks=dict(source="本地规则",revision=5,managed=True,jobs=[
+        dict(job,id="subscribe"),dict(job,id="collect"),
+        dict(job,id="publish",enabled=False,ready=False,reason="未配置发布签名"),
+    ])
+    def panel(route):
+        assert route.request.method=="GET"
+        route.fulfill(json=tasks if route.request.url.endswith("/updates") else queue)
+    page.route("**/api/reviews",panel)
+    page.route("**/api/updates",panel)
+    page.goto(origin+"/#maintenance")
+    load=page.get_by_role("button",name="从爱快读取")
+    expect(load).to_be_visible()
+    page.get_by_role("button",name="已批准 · 0").click()
+    expect(page.get_by_text("尚未批准映射")).to_be_visible()
+    if screenshots:page.screenshot(path=pathlib.Path(screenshots)/f"approved-{width}.png")
+    expect(load).to_have_count(0)
+    expect(page.get_by_role("searchbox")).to_have_count(0)
+    expect(page.get_by_role("button",name="刷新审阅状态")).to_have_count(1)
+    page.get_by_role("button",name="规则更新").click()
+    publish=page.locator('[data-job="publish"]')
+    expect(publish).to_contain_text("未配置发布签名")
+    expect(publish.locator("input,button")).to_have_count(0)
+    expect(page.get_by_role("button",name="立即运行")).to_have_count(2)
+    assert_layout(page)
+    if screenshots:
+        publish.screenshot(path=pathlib.Path(screenshots)/f"publish-{width}.png")
+    refresh=page.get_by_role("button",name="刷新状态")
+    tasks["jobs"][0]["running"]=True
+    tasks["jobs"][2]["enabled"]=True
+    refresh.click()
+    publish.get_by_role("switch").click()
+    expect(page.locator('[data-job="subscribe"]').get_by_role("button",name="立即运行")).to_have_count(0)
+    expect(page.locator('[data-job="collect"]').get_by_role("button",name="立即运行")).to_be_disabled()
+    expect(publish.get_by_role("button",name="保存设置")).to_be_enabled()
+    expect(publish.get_by_role("button",name="立即运行")).to_have_count(0)
+    tasks["managed"]=False
+    refresh.click()
+    expect(page.get_by_text("当前模式仅供查看",exact=False)).to_be_visible()
+    expect(page.locator(".lsm-job input,.lsm-job button")).to_have_count(0)
+    expect(publish).to_contain_text("07:30")
+    tasks.update(standalone=True,jobs=[])
+    refresh.click()
+    expect(page.get_by_text("独立网关 · 离线规则")).to_be_visible()
+    expect(page.locator(".lsm-job")).to_have_count(0)
+    page.goto(origin+"/#logs")
+    expect(page.get_by_text("暂时没有汇总日志")).to_be_visible()
+    assert_layout(page)
+    assert not errors and not writes,(errors,writes)
+    print(f"{width}: review, offline, read-only, disabled and editable schedules, logs PASS")
 
 def verify_readings(page,origin):
     plan=copy.deepcopy(PLAN)
