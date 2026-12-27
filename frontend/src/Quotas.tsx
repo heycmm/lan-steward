@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { Gift, Activity, ChartNoAxesColumn, Check, ChevronDown, ChevronRight, Coffee, Copy, Ellipsis, Monitor, Pause, Pencil, Play, Plus, Search, Timer, Trash2, X } from "lucide-react";
+import { Gift, ChartNoAxesColumn, Check, ChevronDown, ChevronRight, Coffee, Copy, Ellipsis, Monitor, Pause, Pencil, Play, Plus, Search, Timer, Trash2, X } from "lucide-react";
 import { duration as elapsed, message as errorText, fmt, request, post, type Device } from "./shared";
 import { RulePicker, type RuleEntry, type RuleGroup } from "./RulePicker";
 import { RuleEditor } from "./RuleEditor";
-import {DeviceTarget} from "./DeviceTarget";
+import {DeviceTarget,deviceLink} from "./DeviceTarget";
 import {UsageComparison, type State} from "./Overview";
 import {effectivePolicy, rewardLink, sessionLeft, todaySeconds, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
 import "./quotas.css";
@@ -242,7 +242,7 @@ export function NativeScope({native,target}:{native:NativeRule;target?:{id:strin
       <span className={native.confirmed?"":"lsq-warning"}>{ruleState(native)}</span>
     </div>
     <p>{[native.status,!native.ready?"在线状态未知":native.online?"设备在线":"设备离线",native.last_sample?"采样 "+at(native.last_sample):"暂无采样"].filter(Boolean).join(" · ")}</p>
-    <ScopeLink apps={[]} native={native}/>
+    {target&&!target.disabled?<small>{scopeLabel([],native)}</small>:<ScopeLink apps={[]} native={native}/>}
     {target&&<RuleEditor target={{id:target.id,client:target.client,rule:native.rule_id}} disabled={target.disabled}/>}
   </div>;
 }
@@ -439,7 +439,8 @@ function Limits({policy:p,change,plan,native}:{policy:Policy;native?:NativeRule;
       "固定倒计时和连续观看估算均按原方式计时。":"此配额按独立网关的会话估算扣时，同一应用再次达标才确认，最长合并补计 90 秒静默。设置连续观看估算后将改用单应用估算。"}</p>}
     {!enforce && (native?p.video_app:plan.sample_seconds===1||p.video_app) && (p.clock==="traffic"||!p.session_seconds) && <VideoSettings policy={p} change={change} native={native}/>}
     </details>
-    <label className="lsq-enable"><input type="checkbox" checked={p.enabled} onChange={e=>change({...p,enabled:e.target.checked})}/>启用这条配额</label>
+    {!p.id?<label className="lsq-enable"><input type="checkbox" checked={p.enabled} onChange={e=>change({...p,enabled:e.target.checked})}/>保存后启用</label>:
+      !p.enabled&&<p>此限制已停用，保存不会自动启用。</p>}
   </>;
 }
 
@@ -453,7 +454,7 @@ function Editor({plan,devices,categories,catalogError,initial,busy,save,close,im
   const native=initial.id?plan.policies.find(i=>i.policy.id===initial.id)?.native:undefined;
   const observe=plan.observe_only===true;
   const lastStep=observe?1:2;
-  const [step,setStep]=useState(native?2:observe&&initial.clients.length?1:0);
+  const [step,setStep]=useState(native||!observe&&initial.id?2:initial.clients.length?1:0);
   const [join,setJoin]=useState(!!initial.id);
   const [failure,setFailure]=useState("");
   const multi=p.clients.length>1;
@@ -497,10 +498,8 @@ function Editor({plan,devices,categories,catalogError,initial,busy,save,close,im
       {observe&&step===1&&<p>{p.clients.join("、")} · 只记录所选应用的网络活跃时间，阈值 {rate(p.threshold_bps)}。</p>}
       {step===1 && catalogError&&<p role="alert">{catalogError}</p>}
       {step===1 && <AppPicker imported={observe?null:imported} categories={categories} apps={plan.apps} values={p.apps} change={apps=>change({...p,apps})}/>}
-      {!observe&&step===2 && <>{native?<h3>{p.clients.map(ip=>[devices.find(d=>d.ip===ip)?.name,ip].filter(Boolean).join(" · ")).join("、")} <small className="lsq-rule-id">爱快规则 #{native.rule_id}</small></h3>:<div className="lsq-summary">
-        <button onClick={()=>setStep(0)}>{merged?"合并计时":"独立计时"} · {p.clients.join("、") || "未选设备"}</button>
-        <button onClick={()=>setStep(1)}>{p.apps.length?scopeLabel(p.apps):"未选应用"} · 点击调整</button>
-      </div>}<Limits native={native} policy={p} change={change} plan={plan}/></>}
+      {!observe&&step===2 && <>{native?<h3>{p.clients.map(ip=>[devices.find(d=>d.ip===ip)?.name,ip].filter(Boolean).join(" · ")).join("、")} <small className="lsq-rule-id">爱快规则 #{native.rule_id}</small></h3>:
+        <p>{multi&&(merged?"合并计时 · ":"独立计时 · ")}{p.clients.map(ip=>[devices.find(d=>d.ip===ip)?.name,ip].filter(Boolean).join(" · ")).join("、") || "未选设备"} · {p.apps.length?scopeLabel(p.apps):"未选应用"}</p>}<Limits native={native} policy={p} change={change} plan={plan}/></>}
     </div>
     <div className="lsq-bottom">
       {(failure || errors[step] || step===lastStep && problem>=0) && <p role="alert">{failure || errors[step] || errors[problem]}</p>}
@@ -621,7 +620,6 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
     s.gap?"采样中断，缺失时段不补计。":"";
   const [dialog,setDialog]=useState<"actions"|"scope"|null>(null);
   const [expanded,setExpanded]=useState(false);
-  const [samples,setSamples]=useState(false);
   const [copied,setCopied]=useState("");
   const held=useRef<{id:number;x:number;y:number;start:number}|null>(null);
   const suppress=useRef(0);
@@ -656,8 +654,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
     if(held.current||performance.now()<suppress.current)return;
     showActions();
   }
-  function details(){setDialog(null);setExpanded(value=>!value);setSamples(false)}
-  function openDetails(){setDialog(null);setExpanded(true);setSamples(true)}
+  function details(){setDialog(null);setExpanded(value=>!value)}
   async function copyAddresses(){
     const value=p.clients.join("\n");
     if(!value)return;
@@ -683,24 +680,28 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
     <div className="compact-face" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
       onPointerCancel={cancelHold} onPointerLeave={cancelHold} onContextMenu={contextMenu}>
       <header className="compact-card-head">
-        <button type="button" className="compact-identity" onClick={details} aria-expanded={expanded}
-          aria-label={title+(observe?" · 查看观察详情":" · 查看配额详情")+(ordinal?" "+ordinal:"")} title={title}>
+        <h3 className="compact-identity" title={title}>
           <span className="compact-device-icon"><Monitor size={19}/></span><span className="compact-name">{title}</span>
-        </button>
+        </h3>
         <div className="compact-actions">{ordinal&&<small className="compact-ordinal">{ordinal}</small>}
           <button type="button" className="compact-more" onClick={showActions} aria-label={title+" · 更多操作"+(ordinal?" "+ordinal:"")}><Ellipsis size={22}/></button>
         </div>
       </header>
       <div className="compact-main">
-        <button type="button" className="compact-metrics" aria-label={title+" · 查看计时详情，"+metric+" "+reading+" "+balance} onClick={details} aria-expanded={expanded}>
+        <button type="button" className="compact-metrics" aria-label={expanded?"收起详情 · "+title:title+" · 查看计时详情，"+metric+" "+reading+" "+balance} onClick={details} aria-expanded={expanded}>
           {limit>0&&<span className="compact-ring" style={{"--used":progress+"%"} as import("react").CSSProperties} aria-hidden><b><Timer size={23}/></b></span>}
-          <span className="compact-time"><small>{metric}</small><strong>{reading}</strong>
+          <span className="compact-time"><small>{metric} <ChevronDown aria-hidden size={14}/></small><strong>{reading}</strong>
             {balance&&<small>{balance}</small>}</span>
         </button>
         <div className="compact-status">
-          <button type="button" className={classState} onClick={details} aria-expanded={expanded}>{status}<ChevronDown size={14}/></button>
+          <span className={classState}>{status}</span>
           {totalUsed!==null&&!!s.estimated_today&&<small>含估算</small>}
-          {!observe&&totalUsed!==null&&!!item.time_plan?.bonus_seconds&&<a className="compact-text compact-earned" href={rewardLink(item)} aria-label={"今日加时 +"+item.time_plan.bonus_seconds/60+" 分钟"}><Gift size={15} aria-hidden/>+{item.time_plan.bonus_seconds/60} 分钟</a>}
+          {plan.time_plans&&!observe&&!conflict&&totalUsed!==null&&item.time_plan&&
+            (!!item.time_plan.bonus_seconds||!!p.plan?.rules?.length||!!p.plan?.windows?.length||item.time_plan.restricted)&&
+            <a className="compact-text compact-earned" href={rewardLink(item)}
+               aria-label={item.time_plan.bonus_seconds?"今日加时 +"+item.time_plan.bonus_seconds/60+" 分钟":undefined}>
+              <Gift size={15} aria-hidden/>{item.time_plan.bonus_seconds?"+"+item.time_plan.bonus_seconds/60+" 分钟":item.time_plan.restricted?"时段禁用":p.plan?.rules?.length?"奖励进度":"使用时段"}
+            </a>}
         </div>
       </div>
       {(conflict||(!preview&&reason&&!confirmed))&&<p className="lsq-warning">{conflict?"地址归属冲突，待核对 MAC。":"限时规则等待下发。"}</p>}
@@ -710,14 +711,12 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
         <button type="button" className="compact-scope" aria-label={(observe?"共享观察 · ":"共享配额 · ")+label} onClick={()=>{setDialog("scope");setCopied("")}}>
           {observe?"共享观察 · ":""}{label}<ChevronRight size={16}/>
         </button>
-        {expanded&&<button type="button" className="compact-text" aria-expanded={expanded} onClick={details}>收起详情<ChevronDown size={15}/></button>}
         <button type="button" className="compact-text" data-action="edit" disabled={busy||conflict} onClick={edit}><Pencil size={14}/>{observe?"调整应用":native?"编辑时间":"编辑配额"}</button>
       </footer>
     </div>
     {expanded&&<section className="compact-evidence" aria-label="计时与策略详情">
       <div className="compact-addresses"><b>设备地址</b>{p.clients.map(ip=><small key={ip}>{ip}{devices.find(d=>d.ip===ip)?.mac?" · "+devices.find(d=>d.ip===ip)?.mac:""}</small>)}</div>
       {native&&<p>爱快规则 #{native.rule_id} · {ruleState(native)} · {native.last_sample?"采样 "+at(native.last_sample):"暂无采样"}</p>}
-      {applied&&app_flows&&<ScopeLink apps={p.apps} counts={app_flows} connections={item.app_connections} prefix="限制范围 · "/>}
       <div className="lsq-bars">
         {remaining!==null&&<div><small>本段剩余</small><b>{elapsed(remaining)}</b><progress aria-label="本段已用时长" value={p.session_seconds-remaining} max={p.session_seconds}/><small>共 {elapsed(p.session_seconds)}</small>
           {!!s.estimated_session&&<small className="lsq-estimate">本段含估算 {elapsed(s.estimated_session)}</small>}</div>}
@@ -726,7 +725,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
           {!!s.estimated_today&&<small className="lsq-estimate">今日含估算 {elapsed(s.estimated_today)}</small>}</div>}
       </div>
       {info && <p className={applied?"":"lsq-warning"}>{info}</p>}
-      <details className="compact-disclosure compact-samples" open={samples} onToggle={e=>setSamples(e.currentTarget.open)}>
+      <details className="compact-disclosure compact-samples">
         <summary>会话与采样<ChevronDown size={16}/></summary>
         {activity==="暂停计时"&&<small>本次流量未达计时阈值。</small>}
         {!native && plan.local_session_mode==="enforce" && !item.session && p.enabled && (p.video_app||p.clock==="elapsed") &&
@@ -747,8 +746,6 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
     </Modal>}
     {dialog==="actions"&&<Modal title={title+" · 更多操作"} busy={false} close={()=>setDialog(null)} compact>
       <div className="lsq-body compact-menu">
-        <button type="button" onClick={openDetails}><Activity size={18}/>查看状态与时间线</button>
-        {plan.time_plans&&!observe&&<a className="compact-menu-link" href={rewardLink(item)}><Gift size={18}/>时段与奖励<ChevronRight size={16}/></a>}
         <button type="button" disabled={!p.clients.length} onClick={()=>void copyAddresses()}><Copy size={18}/>复制 IP 地址</button>
         {copied&&<p role="status">{copied}</p>}{p.clients.length>0&&<small>{p.clients.join(" · ")}</small>}
         <hr/>
@@ -899,9 +896,10 @@ export function Today({devices,initialClient,initialPolicy,notify,state,nativeCl
   const preview=plan.mode==="preview"||state.preview||state.demo;
   const target=list.find(device=>device.ip===initialClient);
   const unavailable=!!initialClient && !target?.managed;
-  const available=plan.clients.filter(ip=>!bound.has(ip));
-  const preferred=initialClient ? (available.includes(initialClient)?initialClient:"") : available.length===1 ? available[0] : "";
   const ids=uniquePolicyIDs(plan.policies);
+  const invalid=new Set(plan.policies.filter(i=>i.conflict||!ids.has(i.policy.id)).flatMap(i=>i.policy.clients));
+  const available=plan.clients.filter(ip=>!bound.has(ip)&&!invalid.has(ip));
+  const preferred=initialClient ? (available.includes(initialClient)?initialClient:"") : available.length===1 ? available[0] : "";
   const scoped=plan.policies
     .filter(({policy})=>(!initialClient || policy.clients.includes(initialClient))&&(!initialPolicy||policy.id===initialPolicy))
     .sort((a,b)=>Number(b.policy.enabled)-Number(a.policy.enabled)||(a.policy.clients[0]||"").localeCompare(b.policy.clients[0]||"")||a.policy.id.localeCompare(b.policy.id));
@@ -918,7 +916,9 @@ export function Today({devices,initialClient,initialPolicy,notify,state,nativeCl
     !nativeOnly&&offline?"计量关闭":!nativeOnly&&plan.inspection?.enabled&&!plan.inspection.ready?"识别未就绪":
     !plan.healthy||plan.error||!nativeOnly&&!freshSample(plan,now)?"采样异常":nativeOnly?"爱快已就绪":"采样正常";
   const date=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',weekday:'short'}).format(plan.server_time*1000);
-  const canAdd=!specific&&!bound.has(initialClient)&&available.length>0&&plan.apps.length>0;
+  const canAdd=!specific&&(!initialClient||available.includes(initialClient))&&available.length>0&&plan.apps.length>0;
+  const unbound=managed.filter(d=>!specific&&!observe&&(!initialClient||initialClient===d.ip)&&bound.has(d.ip)&&
+    !plan.policies.some(i=>i.native&&i.policy.clients.includes(d.ip)));
   return <section className="lsq stack today-console today-policies" aria-label={observe?"今日网络观察":"今日配额"}>
     <header className="lsq-heading today-heading">
       <h1>今日</h1>
@@ -948,14 +948,16 @@ export function Today({devices,initialClient,initialPolicy,notify,state,nativeCl
     {!nativeOnly&&(!plan.clients.length||!plan.apps.length)&&<p className="lsq-warning">请在网关配置受管设备和可识别应用。</p>}
     {error&&<p role="alert">{error}</p>}
     {specific&&!scoped.length&&<p role="alert">该配额已不存在或与设备不匹配。</p>}
-    {!specific&&!scoped.length&&<div className="lsq-empty"><Timer size={34}/>
+    {unbound.map(d=><a key={d.ip} className="link" href={deviceLink("library",d.ip)}>
+      {d.name||d.ip} · 未找到爱快限时规则，请核对绑定<ChevronRight size={16}/></a>)}
+    {!specific&&!scoped.length&&!unbound.length&&<div className="lsq-empty"><Timer size={34}/>
       <h3>{unavailable?"该地址不在网关受管名单中":observe?"还没有观察应用":initialClient?"这台设备还没有配额":"还没有使用限制"}</h3>
       {bound.has(initialClient)&&<p>请先核对设备绑定的爱快规则。</p>}</div>}
     {chart?<UsageComparison items={visible} devices={list} now={now} ordinals={ordinals} observe={observe}/>:
       <div className="compact-policy-grid">{visible.map(item=><Summary key={item.policy.id} item={item} plan={plan} now={now} devices={list} ordinal={ordinals.get(item.policy.id)} busy={item.native?busy:disabled}
         edit={()=>setEditing(item.policy)} toggleEnabled={()=>void mutate("save",[{...item.policy,enabled:!item.policy.enabled}])}
         confirm={action=>setConfirming({action,item})}/>)}</div>}
-    {editing&&<Editor lanAccess={!!state.lan_access} imported={imported} initial={editing} plan={plan} devices={list.filter(d=>!bound.has(d.ip)||editing.clients.includes(d.ip))} categories={categories} catalogError={catalogError} busy={busy}
+    {editing&&<Editor lanAccess={!!state.lan_access} imported={imported} initial={editing} plan={plan} devices={list.filter(d=>!bound.has(d.ip)&&!invalid.has(d.ip)||editing.clients.includes(d.ip))} categories={categories} catalogError={catalogError} busy={busy}
       save={(policies,verified)=>mutate("save",policies,verified)} close={()=>setEditing(null)}/>}
     {confirming&&<Modal title={observe?"确认删除观察项？":confirming.action==="resume"?"确认结束本次休息？":confirming.action==="rest"?"确认提前休息？":"确认删除配额？"} busy={busy} close={()=>setConfirming(null)}>
       <div className="lsq-body"><h3>{confirming.item.policy.clients.map(ip=>[list.find(d=>d.ip===ip)?.name,ip].filter(Boolean).join(" · ")).join("、")}</h3>

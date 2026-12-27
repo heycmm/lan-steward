@@ -65,9 +65,9 @@ export function Android({release}:{release:ReturnType<typeof useAndroidRelease>}
     {error&&<p role="alert">{error}</p>}
     {file&&<article className="panel apk-grid">
       <div className="apk-info">
-        <header><img alt="" src="/app-icon.svg" width="60"/><div><small>LAN Steward</small><h2>{title}</h2></div></header>
+        <header><img alt="" src="/app-icon.svg" width="52"/><h2>{title}</h2></header>
         <div className="apk-build">
-          {installed&&<span>本机 {installed}</span>}
+          {installed&&installed!==file.version&&<span>本机 {installed}</span>}
           <span>{file.version?'可用版本 '+file.version:'安装包'}</span><span>{size}</span>
         </div>
         {!!file.notes?.length&&<ul>{file.notes.map(n=><li key={n}><CheckCircle2 size={16}/>{n}</li>)}</ul>}
@@ -76,7 +76,7 @@ export function Android({release}:{release:ReturnType<typeof useAndroidRelease>}
           <p>复制下方地址，在家庭 Wi-Fi 下用浏览器打开。登录后下载安装包，直接覆盖原版。</p>
           <BrowserLink/>
         </div>:<>
-          <a className="action primary apk-get" href="/downloads/lan-steward.apk"><Download size={18}/>{installed?'保存安卓安装包':'下载安卓安装包'}{file.version?' '+file.version:''}</a>
+          <a className="action primary apk-get" href="/downloads/lan-steward.apk"><Download size={18}/>{installed?'保存安卓安装包':'下载安卓安装包'}</a>
           <p>{installed?'选择保存位置后，在文件管理器打开安装包，按系统提示安装。':'在安卓手机上打开下载的 APK，按系统提示安装。已有旧版时请直接覆盖，不用卸载。'}</p>
         </>}
         {file.sha256&&<details><summary>安装包 SHA-256</summary><code>{file.sha256}</code></details>}

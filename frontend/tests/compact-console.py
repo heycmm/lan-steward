@@ -175,7 +175,8 @@ def verify_readings(page,origin):
     expect(page.locator('[data-policy="native-0"]')).to_be_visible()
     expect(page.locator(".compact-policy")).to_have_count(1)
     page.goto(origin+"/#rewards?client=192.0.2.1&policy=scope-1")
-    expect(page.get_by_role("button",name="手动加时")).to_be_disabled()
+    expect(page.get_by_role("button",name="手动加时")).to_have_count(0)
+    expect(page.get_by_role("alert").filter(has_text="核对日期")).to_be_visible()
     expect(page.locator(".rw-balance")).to_have_count(0)
     expect(page.locator(".rw-goal")).to_have_count(0)
     assert not mutations, mutations
@@ -191,12 +192,15 @@ def verify_rule_actions(page,origin,width,screenshots):
     first["native"]["session"]=dict(mode="enforce")
     plan["policies"]=[first, second]
     plan.update(meter="off",time_plans=True)
-    changes=[];reads=[]
+    changes=[];reads=[];reject_read=False
     mock(page,changes,plan)
     def domains(route):
         assert route.request.method=="GET"
         reads.append(parse_qs(urlparse(route.request.url).query)["client"])
-        route.fulfill(json={"supported":True,"blocks":[]})
+        if reject_read:
+            route.fulfill(status=503,json={"error":"暂时不可用"})
+        else:
+            route.fulfill(json={"supported":True,"blocks":[]})
     page.route("**/api/domain-blocks**",domains)
     page.goto(origin+"/#devices")
     page.get_by_role("button",name="学习手机 · 设备详情").click()
@@ -209,8 +213,25 @@ def verify_rule_actions(page,origin,width,screenshots):
     assert_layout(page)
     if screenshots:page.screenshot(path=pathlib.Path(screenshots)/f"library-{width}.png")
     page.get_by_text("域名阻断",exact=True).click()
-    expect(page.get_by_text("暂无域名阻断规则。")).to_be_visible()
+    domain=page.get_by_role("textbox",name="添加域名阻断")
+    expect(domain).to_be_enabled()
     assert reads==[[IPS[1]]]
+    expect(page.get_by_role("button",name="刷新域名阻断")).to_have_count(0)
+    domain.fill("example.org")
+    with page.expect_response(lambda r: urlparse(r.url).path=="/api/domain-blocks"):
+        page.get_by_role("button",name="刷新状态").click()
+    expect(domain).to_be_enabled()
+    expect(domain).to_have_value("example.org")
+    assert reads==[[IPS[1]],[IPS[1]]]
+    reject_read=True
+    page.get_by_role("button",name="刷新状态").click()
+    expect(page.get_by_text("无法核对域名规则",exact=False)).to_be_visible()
+    expect(page.get_by_role("button",name="添加阻断")).to_be_disabled()
+    reject_read=False
+    page.get_by_role("button",name="刷新状态").click()
+    expect(domain).to_be_enabled()
+    expect(domain).to_have_value("example.org")
+    expect(page.get_by_text("无法核对域名规则",exact=False)).to_have_count(0)
     assert_layout(page)
     page.goto(origin+"/#quotas?client="+IPS[1]+"&policy=native-0")
     page.get_by_role("button",name="编辑时间").click()
@@ -265,11 +286,21 @@ def verify_reward_search(page,origin):
     assert reading["x"]+reading["width"] <= status["x"], "Status and bonus wrapped below the usage reading"
     assert_layout(page)
     card.locator(".compact-more").click()
-    page.get_by_role("link",name="时段与奖励").click()
-    expect(page.get_by_role("combobox",name="设备与限制")).to_have_value("native-0")
-    page.get_by_role("button",name="设置计划").click()
+    expect(page.get_by_role("dialog").get_by_role("link",name="时段与奖励")).to_have_count(0)
+    page.get_by_role("dialog").get_by_role("button",name="关闭").click()
+    card.get_by_role("link",name="今日加时 +15 分钟").click()
+    expect(page.locator(".rw-selector")).to_contain_text("学习手机")
+    expect(page.locator(".rw-selector select")).to_have_count(0)
+    expect(page.get_by_role("button",name="设置计划")).to_have_count(0)
+    for tab in ["时段","记录"]:
+        page.get_by_role("button",name=tab,exact=True).click()
+        expect(page.locator(".rw-balance")).to_have_count(0)
+        expect(page.get_by_role("button",name="手动加时")).to_have_count(0)
+        expect(page.get_by_role("button",name="设置时段")).to_have_count(int(tab=="时段"))
+        assert_layout(page)
+    page.get_by_role("button",name="进度",exact=True).click()
+    page.get_by_role("button",name="设置自动奖励").click()
     dialog=page.get_by_role("dialog")
-    dialog.get_by_role("button",name="自动奖励 · 0").click()
     dialog.get_by_role("button",name="添加奖励规则").click()
     search=dialog.get_by_role("searchbox",name="搜索视频应用")
     selection=dialog.get_by_role("combobox",name="视频应用")
@@ -349,8 +380,11 @@ def verify_compact(page,origin,card,width,mutations,errors,screenshots):
     dialog=page.get_by_role("dialog")
     dialog.wait_for(state="visible")
     page.wait_for_timeout(180)
-    assert dialog.get_by_role("button",name="查看状态与时间线").is_visible(), "release must not activate a menu row"
-    dialog.get_by_role("button",name="查看状态与时间线").click()
+    assert dialog.get_by_role("button",name="复制 IP 地址").is_visible(), "release must not activate a menu row"
+    expect(dialog.get_by_role("button",name="查看状态与时间线")).to_have_count(0)
+    dialog.get_by_role("button",name="关闭").click()
+    card.get_by_role("button",name="客厅平板 · 查看计时详情").click()
+    evidence.get_by_text("会话与采样",exact=True).click()
     assert evidence.is_visible() and "最近 60 秒" in evidence.inner_text()
     card.get_by_role("button",name="收起详情").click()
 
@@ -450,6 +484,9 @@ def verify_compact(page,origin,card,width,mutations,errors,screenshots):
     expect(page.locator(".compact-policy")).to_have_count(0)
     page.get_by_role("combobox",name="查看设备").select_option(IPS[1])
     expect(page.locator(".flowcard")).to_contain_text(IPS[1])
+    expect(page.locator(".flowcard")).to_contain_text("实际下一跳")
+    expect(page.get_by_text("原分流策略")).to_have_count(0)
+    expect(page.locator(".network-meter")).to_have_count(0)
     assert_layout(page)
     page.goto(origin+"/#more")
     page.locator('.settings-list a[href="#android"]').click()

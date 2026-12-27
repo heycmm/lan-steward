@@ -1,10 +1,10 @@
 import {useRef,useState} from 'react'
-import {AlarmClockPlus,CalendarClock,ChevronRight,Clock3,Plus,Settings2,Sparkles} from 'lucide-react'
+import {AlarmClockPlus,ChevronRight,Clock3,Plus,Settings2,Sparkles} from 'lucide-react'
 import {dateTime,duration,message,post,request,type Device,type Notify} from './shared'
 import {Modal,policyOrdinals,uniquePolicyIDs,type Item,type Snapshot} from './Quotas'
 import {deviceLink} from './DeviceTarget'
 import {Minutes,PlanEditor,TargetField,type PlanSection} from './PlanEditor'
-import {applies,award,beijing,checkAward,checkPlan,clock,dateOf,defaultPlan,describe,effectivePolicy,goal,id,isToday,sessionLeft,todaySeconds,targets,targetNames,timeSpan,todayWindows,type Grant,type PlanStatus,type Target,type TimePlan} from './timePlan'
+import {applies,award,beijing,checkAward,checkPlan,clock,dateOf,defaultPlan,describe,effectivePolicy,goal,id,isToday,rewardLink,targets,targetNames,timeSpan,todayWindows,type Grant,type PlanStatus,type Target,type TimePlan} from './timePlan'
 import './rewards.css'
 
 type Selection=Item&{time_plan:PlanStatus}
@@ -122,33 +122,26 @@ function DailyWindows({item,now}:{item:Selection;now:number}){
   const windows=todayWindows(p,now)
   const minutes=beijing(now).getUTCHours()*60+beijing(now).getUTCMinutes()
   const block=p.mode==='block'
-  const used=todaySeconds(item,now)
-  const session=sessionLeft(item,now)
-  const limit=item.time_plan.daily_seconds
   const description=!windows.length?'全天按配额使用':(block?'禁用 · ':'仅允许 · ')+windows.map(timeSpan).join('、')
   return <section className="panel rw-stack">
     <div className="rw-row"><h2><Clock3 aria-hidden size={20}/>今日时段</h2><small>北京时间 {clock(minutes)}</small></div>
     <p>{description}</p>
-    <div role="img" aria-label={description+'，当前 '+clock(minutes)} className={'rw-timeline'+(block||!windows.length?' rw-inverse':'')}>
+    {windows.length>0&&<><div role="img" aria-label={description+'，当前 '+clock(minutes)} className={'rw-timeline'+(block||!windows.length?' rw-inverse':'')}>
       {windows.map((w,i)=><span key={i} style={{left:w.start_minute/14.4+'%',width:(w.end_minute-w.start_minute)/14.4+'%'}}/>)}
       <i style={{left:minutes/14.4+'%'}}/>
     </div>
     <div aria-hidden className="rw-row rw-axis">{['00','06','12','18','24'].map(n=><small key={n}>{n}</small>)}</div>
-    {item.policy.enabled&&<div className="rw-row">
-      {used!==null&&limit>0&&<span>全天剩余 {duration(Math.max(0,limit-used))}</span>}
-      {session!==null&&<span>本段剩余 {duration(session)}</span>}
-    </div>}
+    </>}
     {p.windows.length>0&&<details><summary>全部时段 · {block?'禁止':'仅允许'}</summary>{p.windows.map((w,i)=><p key={i}>{describe(w)}</p>)}</details>}
   </section>
 }
 
-function Goals({item,now,create}:{item:Selection;now:number;create:(()=>void)|null}){
+function Goals({item,now}:{item:Selection;now:number}){
   const rules=item.policy.plan?.rules??[]
   const ledger=item.state.rewards
   const minute=beijing(now).getUTCHours()*60+beijing(now).getUTCMinutes()
   return <section className="panel rw-stack">
     <h2><Sparkles aria-hidden size={20}/>自动奖励</h2>
-    {!rules.length&&<button disabled={!create} onClick={()=>create?.()}><Plus size={17}/>设置第一条奖励</button>}
     {rules.map(r=>{
       const grant=ledger?.entries?.find(g=>g.day===dateOf(now)&&g.rule_id===r.id)
       const progress=ledger?.progress?.find(row=>row.rule_id===r.id)
@@ -176,37 +169,33 @@ function Goals({item,now,create}:{item:Selection;now:number;create:(()=>void)|nu
   </section>
 }
 
-function RewardChart({item}:{item:Selection}){
+function Balance({item}:{item:Selection}){
   const {cap_seconds:cap,bonus_seconds:total}=item.time_plan
   const receipts=item.state.rewards?.entries?.filter(g=>g.day===item.state.day&&!g.revoked_at)??[]
   const automatic=receipts.filter(g=>g.rule_id).reduce((n,g)=>n+g.seconds,0)
   const manual=receipts.filter(g=>!g.rule_id).reduce((n,g)=>n+g.seconds,0)
-  if(cap<=0||total<0||receipts.some(g=>!Number.isSafeInteger(g.seconds)||g.seconds<0)||automatic+manual!==total)
-    return <small role="alert">奖励来源待核对，请刷新记录。</small>
-  return <>
+  const valid=cap>0&&total>=0&&receipts.every(g=>Number.isSafeInteger(g.seconds)&&g.seconds>=0)&&automatic+manual===total
+  const source=valid&&total>0&&!automatic?'今日手动加时':valid&&total>0&&!manual?'今日自动加时':'今日已奖励'
+  return <section className="rw-balance rw-stack">
+    <div className="rw-award">
+      <div>
+        <strong>{source}</strong>
+        <div className="rw-count"><b>+{total/60}</b> 分钟</div>
+        <span>上限 {cap/60} 分钟</span>
+      </div>
+      <img src="/assets/kitten-star.svg" width="130" height="109" alt=""/>
+    </div>
+    {!valid?<small role="alert">奖励来源待核对，请刷新记录。</small>:<>
     <div className="rw-chart" role="img" aria-label={'今日已发加时 '+total/60+' 分钟，每日上限 '+cap/60+' 分钟'}>
       {automatic>0&&<i className="rw-auto" style={{flexGrow:automatic}}/>}
       {manual>0&&<i className="rw-manual" style={{flexGrow:manual}}/>}
       {cap>total&&<i style={{flexGrow:cap-total}}/>}
     </div>
-    {total>0&&<div className="rw-legend">
-      {automatic>0&&<span className="rw-auto"><Sparkles size={16} aria-hidden/>自动 {automatic/60} 分钟</span>}
-      {manual>0&&<span className="rw-manual"><AlarmClockPlus size={16} aria-hidden/>手动 {manual/60} 分钟</span>}
+    {automatic>0&&manual>0&&<div className="rw-legend">
+      <span className="rw-auto"><Sparkles size={16} aria-hidden/>自动 {automatic/60} 分钟</span>
+      <span className="rw-manual"><AlarmClockPlus size={16} aria-hidden/>手动 {manual/60} 分钟</span>
     </div>}
-  </>
-}
-function Balance({item}:{item:Selection}){
-  const t=item.time_plan
-  return <section className="rw-balance rw-stack">
-    <div className="rw-award">
-      <div>
-        <strong>今日已奖励</strong>
-        <div className="rw-count"><b>+{t.bonus_seconds/60}</b> 分钟</div>
-        <span>上限 {t.cap_seconds/60} 分钟</span>
-      </div>
-      <img src="/assets/kitten-star.svg" width="130" height="109" alt=""/>
-    </div>
-    <RewardChart item={item}/>
+    </>}
   </section>
 }
 const panels={goals:'进度',windows:'时段',entries:'记录'}
@@ -224,6 +213,8 @@ export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:
   const ordinals=policyOrdinals(plan.policies)
   const [selected,choose]=useState(initialId||candidates.find(i=>i.policy.enabled)?.policy.id||candidates[0]?.policy.id||'')
   const item=candidates.find(i=>i.policy.id===selected)
+  const options=client&&item ? plan.policies.filter((x):x is Selection=>!!x.time_plan&&ids.has(x.policy.id)) : candidates
+  const rules=item?.policy.plan?.rules??[]
   const [panel,show]=useState<Panel>(()=>initialPanel(item?.policy.plan))
   const now=plan.server_time
   const valid=!!item&&isToday(item,now)
@@ -243,36 +234,29 @@ export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:
       <h2>先为设备设置限制</h2><a href={client?deviceLink('overview',client):'#overview'}>前往今日</a>{client&&<a href="#rewards">查看其他设备</a>}
     </div>):<>
       <div className="rw-row rw-selector">
+        {item&&options.length===1?<strong>{optionName(item,devices,ordinals.get(item.policy.id))}</strong>:
         <label><select aria-label="设备与限制" value={selected} onChange={e=>{
           const next=e.currentTarget.value
-          choose(next);more(5);show(initialPanel(candidates.find(i=>i.policy.id===next)?.policy.plan))
+          const target=options.find(i=>i.policy.id===next)
+          if(!target)return
+          if(client||initialId){window.location.hash=rewardLink(target);return}
+          choose(next);more(5);show(initialPanel(target.policy.plan))
         }}>
           {!item&&<option value={selected} disabled>原配额已变化，请重新选择</option>}
-          {candidates.map(i=><option key={i.policy.id} value={i.policy.id}>{optionName(i,devices,ordinals.get(i.policy.id))}{i.policy.enabled?'':'（已停用）'}</option>)}
-        </select></label>
-        {client&&<a href="#rewards">全部设备</a>}
+          {options.map(i=><option key={i.policy.id} value={i.policy.id}>{optionName(i,devices,ordinals.get(i.policy.id))}{i.policy.enabled?'':'（已停用）'}</option>)}
+        </select></label>}
+        {client&&!item&&<a href="#rewards">全部设备</a>}
       </div>
       {plan.mode==='preview'&&<p className="tag">预览模式，设置不会影响真实网络。</p>}
       {!ready&&<p role="alert">请刷新并核对日期、设备和规则状态。</p>}
       {item&&<>
-        {!item.policy.enabled?<p>配额已停用，保存计划不会自动启用。</p>:valid&&(item.reason||item.time_plan.restricted)&&
+        {!item.policy.enabled?<p>配额已停用，保存计划不会自动启用。</p>:valid&&panel!=='entries'&&(item.reason||item.time_plan.restricted)&&
           <p className="lsq-warning">{item.time_plan.restricted||item.reason==='schedule'?'当前禁用，加时不改变时段。':item.reason==='rest'?'休息中，加时不会结束休息。':'已达每日上限'}</p>}
-        <div className="rw-grid" key={item.policy.id}>
-          <div className="rw-stack">
-            {valid&&<Balance item={item}/>}
-            <div className="rw-chips rw-controls">
-              <button className="lsq-primary" disabled={!ready} onClick={()=>open({action:'save',item,section:'windows'})}><Settings2 size={17}/>设置计划</button>
-              <button disabled={!ready||!item.policy.enabled||item.time_plan.cap_seconds-item.time_plan.bonus_seconds<60||!available(item).length} onClick={()=>open({action:'reward',item})}><Plus size={17}/>手动加时</button>
-            </div>
-            {valid&&item.policy.enabled&&item.time_plan.cap_seconds-item.time_plan.bonus_seconds<60&&<small>今天的加时额度已用完。</small>}
-            {!targets(item.policy).length&&<small>请先设置每日或单次上限。</small>}
-          </div>
-          <div className="rw-stack">
+        <div className="rw-stack" key={item.policy.id}>
             <div className="focus-tabs" role="group" aria-label="奖励视图">
               {(Object.keys(panels) as Panel[]).map(name=><button key={name} aria-pressed={panel===name} onClick={()=>show(name)}>{panels[name]}</button>)}
             </div>
-            {panel==='entries'?<section className="panel rw-stack">
-              <h2><CalendarClock aria-hidden size={20}/>奖励记录</h2>
+            {panel==='entries'?<section aria-label="奖励记录" className="panel rw-stack">
               {!entries.length&&<small>暂无记录</small>}
               {entries.slice(0,limit).map(g=>{
                 const current=valid&&g.day===item.state.day,ended=g.session_ended_at&&g.target==='session'
@@ -283,9 +267,21 @@ export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:
                 </div>
               })}
               {limit<entries.length&&<button onClick={()=>more(n=>n+10)}>查看更多记录</button>}
-            </section>:!valid?<p>请刷新当天记录。</p>:panel==='windows'?<DailyWindows item={item} now={now}/>:
-              <Goals item={item} now={now} create={ready?()=>open({action:'save',item,section:'rules'}):null}/>}
-          </div>
+            </section>:!valid?<p>请刷新当天记录。</p>:panel==='windows'?<>
+              <DailyWindows item={item} now={now}/>
+              <button disabled={!ready} onClick={()=>open({action:'save',item,section:'windows'})}><Clock3 size={17}/>设置时段</button>
+            </>:<div className={rules.length?"rw-grid":"rw-stack"}>
+              <div className="rw-stack">
+                <Balance item={item}/>
+                {!targets(item.policy).length?<small>请先设置每日或单次上限。</small>:
+                  item.policy.enabled&&(item.time_plan.cap_seconds-item.time_plan.bonus_seconds<60?<small>今天的加时额度已用完。</small>:
+                    available(item).length>0&&<button className="lsq-primary" disabled={!ready} onClick={()=>open({action:'reward',item})}><Plus size={17}/>手动加时</button>)}
+              </div>
+              {(!!targets(item.policy).length||!!rules.length)&&<div className="rw-stack">
+                {rules.length>0&&<Goals item={item} now={now}/>}
+                <button disabled={!ready} onClick={()=>open({action:'save',item,section:'rules'})}><Settings2 size={17}/>{rules.length?'编辑奖励':'设置自动奖励'}</button>
+              </div>}
+            </div>}
         </div>
       </>}
     </>}

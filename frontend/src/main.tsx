@@ -47,7 +47,7 @@ async function snapshot(ip:string,prev:Data|undefined):Promise<Data>{
   return {state,quota,inventory:inv,devices,last,stamp:performance.now()}
 }
 
-function RuleLibrary({devices,client,quota,notify}:{devices:Device[];client:string;quota:Snapshot;notify:Notify}){
+function RuleLibrary({devices,client,quota,notify,revision}:{devices:Device[];client:string;quota:Snapshot;notify:Notify;revision:number}){
   const [domains,loadDomains]=useState(false)
   const ids=uniquePolicyIDs(quota.policies)
   const rows=quota.policies.filter(item=>item.native&&item.policy.clients.includes(client))
@@ -66,7 +66,7 @@ function RuleLibrary({devices,client,quota,notify}:{devices:Device[];client:stri
     {!!visible.length&&!ambiguous&&!visible.some(item=>item.conflict)&&
       <details className="panel compact-disclosure" onToggle={e=>{if(e.currentTarget.open)loadDomains(true)}}>
         <summary>域名阻断<ChevronRight size={16}/></summary>
-        {domains&&<DomainBlocks client={client} notify={notify}/>}
+        {domains&&<DomainBlocks client={client} notify={notify} revision={revision}/>}
       </details>}
   </div>
 }
@@ -186,7 +186,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
           :missing?<div role="alert">此设备已不在网关受管名单中。<a href="#devices">返回设备列表</a></div>
           :page==='rewards'&&!blocked?<Rewards key={target+'|'+policy} plan={data.quota} devices={managed} client={target} initialId={policy} notify={notify} stale={!!error} onReadback={quota=>{readback(quota);reload()}}/>
           :page==='network'?(!networkIP||data.state.client===networkIP?<Network state={data.state} quota={data.quota} devices={managed} gateway={data.inventory.gateway}/>:!error&&<p role="status">正在读取网络详情…</p>)
-          :devicePage&&!blocked&&nativeLibrary?<RuleLibrary key={actionIP} devices={managed} client={actionIP} quota={data.quota} notify={notify}/>
+          :devicePage&&!blocked&&nativeLibrary?<RuleLibrary revision={counter} key={actionIP} devices={managed} client={actionIP} quota={data.quota} notify={notify}/>
           :page==='library'&&!blocked?<Library key={actionIP} devices={managed} client={actionIP} notify={notify} onChange={reload}/>
           :(page==='tools'||page==='maintenance')&&!blocked?<Maintenance client={page==='tools'?target:''} devices={managed.filter(d=>!nativeClients.includes(d.ip))} notify={notify}/>
           :<Today key={target+'|'+policy} initialPolicy={policy} initialClient={target} devices={data.devices} nativeClients={nativeClients} state={data.state}

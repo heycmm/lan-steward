@@ -138,7 +138,7 @@
 .lsq .lsq-chips { gap: 6px; }
 .lsq .lsq-chips button { font-size: 13px; padding: 5px 11px; min-height: 34px; border-radius: 8px; }
 .lsq .lsq-chips button[aria-pressed=true] { background: var(--lsq-tint); color: var(--brand); }
-.lsq :is(.lsq-device-list,.lsq-grid,.lsq-periods,.lsq-summary) { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
+.lsq :is(.lsq-device-list,.lsq-grid,.lsq-periods) { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
 .lsq .lsq-device-list { max-height: min(33dvh,350px); overflow-y: auto; padding: 3px; }
 .lsq :is(.lsq-client,.lsq-grid label,.lsq-box label,.lsq-enable) { display: flex; align-items: center; gap: 9px; font-size: 14px; min-height: 40px; cursor: pointer; }
 .lsq :is(input[type=checkbox],input[type=radio]) { accent-color: var(--brand); width: 17px; height: 17px; min-height: 0; padding: 0; margin: 0; flex: none; cursor: pointer; }
@@ -165,7 +165,6 @@
 .lsq .lsq-timing { border-block:1px solid var(--border); padding-block:4px }
 .lsq .lsq-timing[open]>*+* { margin-top:10px }
 .lsq .lsq-timing[open] { padding-bottom:13px }
-.lsq .lsq-summary button { text-align: left; justify-content: flex-start; background: var(--surface); max-height: 96px; overflow: auto; display: block; }
 @media(max-width:600px) {
   .lsq .lsq-key { gap:4px 9px; font-size:11px; }
   .lsq .lsq-traffic { padding:10px 0; }
@@ -233,10 +232,10 @@
 .lsq .compact-card-head,.lsq .compact-links { justify-content:space-between; }
 .lsq .compact-actions { flex:0 0 auto; }
 .lsq .compact-card-head .compact-identity,.lsq .compact-more,
-.lsq button.compact-scope,.lsq button.compact-metrics,.lsq button.compact-text,.lsq .compact-status button {
+.lsq button.compact-scope,.lsq button.compact-metrics,.lsq button.compact-text {
   padding:0; border:0; background:transparent; min-height:36px; border-radius:8px; text-align:left;
 }
-.lsq .compact-card-head .compact-identity { flex:1 1 auto; min-width:0; justify-content:flex-start; gap:8px; }
+.lsq .compact-card-head .compact-identity { display:flex;align-items:center;margin:0;flex:1 1 auto; min-width:0; justify-content:flex-start; gap:8px; }
 .lsq .compact-name { font-size:clamp(16px,4.5vw,19px); font-weight:660; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .lsq .compact-device-icon { display:grid; place-items:center; width:32px; height:32px; border-radius:10px; background:var(--lsq-tint); color:var(--brand); flex:none; }
 .lsq .compact-more { width:38px; color:var(--muted); }
@@ -257,17 +256,16 @@
 .lsq .compact-status { flex-direction:column; align-items:flex-end; }
 .lsq .compact-status small { white-space:nowrap; font-size:12px; }
 .lsq .compact-face .compact-status { gap:5px 8px; }
-.lsq .compact-face .compact-status button { min-height:40px; }
 .lsq .compact-face .compact-status .compact-earned { min-height:40px; }
 .lsq .compact-face .compact-links :is(a,button) { min-height:42px; }
-.lsq .compact-status button[aria-expanded=true] svg { transform:rotate(180deg); }
+.lsq .compact-time small svg {vertical-align:middle}
+.lsq .compact-metrics[aria-expanded=true] .compact-time svg {transform:rotate(180deg)}
 .lsq .compact-samples { font-size:14px; }
 .lsq .compact-samples[open]>*+* { margin-top:10px; }
 .lsq .compact-links .compact-scope { font-size:14px; }
-.lsq .compact-links button[aria-expanded=true] svg { transform:rotate(180deg); }
-.lsq .compact-status button.lsq-state { background:var(--surface); padding:4px 8px; line-height:1.35; }
-.lsq .compact-status button.lsq-state.lsq-good { background:color-mix(in srgb,var(--good) 10%, var(--panel)); color:var(--good); }
-.lsq .compact-status button.lsq-state.lsq-warning { background:color-mix(in srgb,var(--warn) 10%,var(--panel)); color:var(--warn); }
+.lsq .compact-status .lsq-state { background:var(--surface); padding:4px 8px; line-height:1.35; }
+.lsq .compact-status .lsq-state.lsq-good { background:color-mix(in srgb,var(--good) 10%, var(--panel)); color:var(--good); }
+.lsq .compact-status .lsq-state.lsq-warning { background:color-mix(in srgb,var(--warn) 10%,var(--panel)); color:var(--warn); }
 .lsq .compact-links { flex-wrap:wrap; border-top:1px solid var(--border); margin-top:4px; }
 .lsq .compact-links .compact-text { display:inline-flex; align-items:center; gap:4px; color:var(--brand); font-size:13px; font-weight:550; min-height:34px; }
 .lsq .compact-text.compact-earned { display:flex; align-items:center; width:fit-content; max-width:100%; color:var(--berry); background:var(--blush); border-radius:13px; padding:4px 9px; gap:5px; }
@@ -279,8 +277,7 @@
 .lsq.lsq-modal.compact-dialog:not(:has(.lsq-tabs)) { width:min(520px,calc(100vw - 28px)); }
 .lsq .compact-menu { display:grid; gap:7px; }
 .lsq .compact-menu>*+* { margin:0; }
-.lsq .compact-menu button,.lsq .compact-menu-link { display:flex; justify-content:flex-start; align-items:center; gap:9px; min-height:44px; padding:9px 11px; border:1px solid var(--border); border-radius:10px; color:var(--ink); background:var(--panel); text-decoration:none; }
-.lsq .compact-menu-link svg:last-child { margin-left:auto; }
+.lsq .compact-menu button { display:flex; justify-content:flex-start; align-items:center; gap:9px; min-height:44px; padding:9px 11px; border:1px solid var(--border); border-radius:10px; color:var(--ink); background:var(--panel); text-decoration:none; }
 .lsq .compact-menu hr { border:0; border-top:1px solid var(--border); width:100%; margin:4px 0; }
 .lsq .compact-menu small { overflow-wrap:anywhere; }
 .lsq .scope-list { display:grid; gap:9px; min-width:0; }
@@ -295,9 +292,11 @@
 .compact-disclosure[open]>summary { margin-bottom:8px; }
 .compact-disclosure>summary + p { margin:7px 0; }
 @media (max-width:600px) {
-  .lsq .compact-policy-grid { grid-template-columns:minmax(0,1fr); gap:10px; }
-  .lsq .compact-policy-grid .compact-policy { padding:11px 13px; }
+  .lsq .compact-policy-grid { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .lsq .compact-policy-grid .compact-policy { padding:6px 13px; }
   .lsq .compact-face { gap:2px; }
+  .lsq .compact-main { padding-block:2px; }
+  .lsq .compact-links { margin-top:0; }
   .lsq .compact-time { gap:0; }
   .lsq .compact-device-icon { width:28px; height:28px; }
   .lsq .compact-card-head .compact-identity,.lsq .compact-more,.lsq button.compact-scope,.lsq .compact-links .compact-text { min-height:39px; }
@@ -309,7 +308,7 @@
 }
 @container (max-width:366px) {
   .lsq .compact-main .compact-status { max-width:104px; }
-  .lsq .compact-status button.lsq-state { max-width:100%; padding-inline:4px; gap:3px; text-align:center; }
+  .lsq .compact-status .lsq-state { max-width:100%; padding-inline:4px; gap:3px; text-align:center; }
 }
 @container (max-width:320px) {
   .lsq .compact-main .compact-metrics { flex-basis:176px; min-width:0; gap:6px; }

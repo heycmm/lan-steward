@@ -45,8 +45,9 @@ export function Network({state:st,quota:q,devices,gateway}:{state:State;quota:Sn
   const native=!!st.native_clients?.includes(st.client)||q.policies.some(x=>x.native&&x.policy.clients.includes(st.client));
   const categories=[...(st.rows||[])].sort((a,b)=>b.queries-a.queries);
   const dns=total(categories),refused=categories.reduce((n,v)=>n+v.refused,0);
-  const path=native?[{icon:Laptop,title:'终端',ip:st.client},{icon:Router,title:'主路由',ip:'爱快'},{icon:Server,title:'出口',ip:'原分流策略'}]:[{icon:Laptop,title:'当前设备',ip:st.client},{icon:Router,title:'旁路网关',ip:gateway},{icon:Server,title:'下一跳',ip:st.upstream}];
+  const path=native?[{icon:Laptop,title:'终端',ip:st.client},{icon:Router,title:'主路由',ip:'爱快'}]:[{icon:Laptop,title:'当前设备',ip:st.client},{icon:Router,title:'旁路网关',ip:gateway},{icon:Server,title:'下一跳',ip:st.upstream}];
   const inspection=q.inspection
+  const bound=q.policies.some(i=>i.policy.clients.includes(st.client)&&i.native)
   const lastSample=native?Math.max(0,...q.policies.filter(i=>i.policy.clients.includes(st.client)).map(i=>i.native?.last_sample??0)):q.last_sample
   return <div className="stack">
     <header className="heading"><h1>网络详情</h1>
@@ -57,7 +58,9 @@ export function Network({state:st,quota:q,devices,gateway}:{state:State;quota:Sn
         <section className="flowcard">
           <div className="between"><h2>{st.demo||st.preview?'预览路径':'转发路径'}</h2></div>
           <div className="path">{path.map(({icon:Icon,title,ip})=><div key={title}><span><Icon size={26}/></span><small>{title}</small><b>{ip||'未配置'}</b></div>)}</div>
-          <footer><ShieldCheck size={17}/>{native?'爱快识别与阻断':'DNS 上游 '+(st.dns||'未配置')}</footer>
+          <footer><ShieldCheck size={17}/>{native?'实际下一跳和终端 DNS 需在路由器与设备上核对。':'DNS 上游 '+(st.dns||'未配置')}</footer>
+          <small>{native&&!bound?'未读到绑定规则':!native&&q.meter==='off'?'流量采集已关闭。':
+            (native?'':q.meter==='ebpf'?'eBPF · ':'数据包采样 · ')+'最近采样 '+(lastSample?dateTime(lastSample):'暂无')}</small>
         </section>
         {!native&&<section className="panel traffic">
             <h2>今日 DNS 活动</h2>
@@ -65,21 +68,21 @@ export function Network({state:st,quota:q,devices,gateway}:{state:State;quota:Sn
             {categories.filter(c=>c.queries).slice(0,6).map(c=><div className="hist" key={c.category}><span>{c.category||'未分类'}</span><div><i style={{width:c.queries/categories[0].queries*100+'%'}}/></div><b>{fmt(c.queries)}</b></div>)}
         </section>}
     </div>
+    {!native&&(inspection?.enabled||q.local_session_mode&&q.local_session_mode!=='off'||q.local_connection_only)&&
     <section className="panel network-meter">
-      <h2>计时与采样</h2>
-      <p>{!native&&q.meter==='off'?'流量采集已关闭。':(native?'NAS 批次计时':q.meter==='ebpf'?'eBPF':'数据包采样')+' · 最近采样 '+(lastSample?dateTime(lastSample):'暂无')}</p>
-      {!native&&inspection?.enabled&&<p>nDPI {inspection.ready?'已就绪':'未就绪'} · 已识别 {fmt(inspection.identified)} 条 · 跟踪 {fmt(inspection.tracked)} 条 · 限制 {fmt(inspection.denied)} 条</p>}
-      {!native&&q.local_session_mode&&q.local_session_mode!=='off'&&<p>本地会话 · {q.local_session_mode==='compare'?'只做对照':'估算扣时'}</p>}
-      {!native&&q.local_connection_only&&<p>只统计已识别连接的活跃流量，DNS 查询不计时。</p>}
-      <p className="hint">同一限制内的应用同时活跃只计一次。后台流量和预加载也可能计入，北京时间零点重置。</p>
-    </section>
+      {inspection?.enabled&&<p>nDPI {inspection.ready?'已就绪':'未就绪'} · 已识别 {fmt(inspection.identified)} 条 · 跟踪 {fmt(inspection.tracked)} 条 · 限制 {fmt(inspection.denied)} 条</p>}
+      {q.local_session_mode&&q.local_session_mode!=='off'&&<p>本地会话 · {q.local_session_mode==='compare'?'只做对照':'估算扣时'}</p>}
+      {q.local_connection_only&&<p>只统计已识别连接的活跃流量，DNS 查询不计时。</p>}
+    </section>}
   </div>
 }
 
 export function Devices({devices,captured,refresh,notify,lanAccess,nativeClients,observeOnly}:{devices:Device[];observeOnly?:boolean;nativeClients:string[];lanAccess:boolean;captured:number;refresh:()=>void;notify:Notify}){
-  const [query,search]=useState(''), [filter,setFilter]=useState<'all'|'managed'|'ordinary'>('all'),[editing,edit]=useState(''),[draft,change]=useState(''),[busy,setBusy]=useState(false)
+  const [query,search]=useState(''), [choice,setFilter]=useState<'all'|'managed'|'ordinary'>('all'),[editing,edit]=useState(''),[draft,change]=useState(''),[busy,setBusy]=useState(false)
   const [expanded,expand]=useState('')
   const tabs={all:'全部',managed:lanAccess?'受管':'已接入',ordinary:lanAccess?'未受管':'未接入'}
+  const mixed=devices.some(d=>d.managed)&&devices.some(d=>!d.managed)
+  const filter=mixed?choice:'all'
   const term=query.trim().toLowerCase()
   const found=devices.filter(d=>(filter==='all'||(filter==='managed'?d.managed:!d.managed))&&([d.ip,d.name,d.mac].join(' ').toLowerCase().includes(term)||d.mac.replace(/:/g,'').toLowerCase().includes(term.replace(/[:-]/g,''))))
   async function save(ip:string){
@@ -92,17 +95,17 @@ export function Devices({devices,captured,refresh,notify,lanAccess,nativeClients
     }catch(e){notify(message(e))}finally{setBusy(false)}
   }
   return <div className="stack">
-    <header className="heading"><div><h1>设备</h1><p>{term||filter!=='all'?'找到 '+found.length+' 台 · ':''}共 {devices.length} 台设备</p></div></header>
+    <header className="heading"><div><h1>设备</h1>{(term||filter!=='all')&&<p>找到 {found.length} 台，共 {devices.length} 台</p>}</div></header>
     <section className="panel directory">
       <div className="between searchbar">
         <div className="input"><Search/><input type="search" aria-label="搜索设备" placeholder="搜索名称、IP 或 MAC" value={query} onChange={e=>search(e.target.value)}/></div>
-        <div className="tabs">{(['all','managed','ordinary'] as const).map(v=><button key={v} aria-pressed={filter===v} onClick={()=>setFilter(v)}>{tabs[v]}</button>)}</div>
+        {mixed&&<div className="tabs">{(['all','managed','ordinary'] as const).map(v=><button key={v} aria-pressed={filter===v} onClick={()=>setFilter(v)}>{tabs[v]}</button>)}</div>}
       </div>
       {found.map(d=><div className="device" key={d.ip}>
         <button className="device-toggle" aria-label={label(d)+' · 设备详情 '+d.ip} aria-expanded={expanded===d.ip}
           disabled={busy} onClick={()=>{expand(expanded===d.ip?'':d.ip);edit('')}}>
           <span className="device-name"><span className="device-icon"><Laptop size={21}/></span>
-            <span><strong>{label(d)}</strong><small>{d.ip}</small></span></span>
+            <span><strong>{label(d)}</strong>{label(d)!==d.ip&&<small>{d.ip}</small>}</span></span>
           <span className={'tag '+(d.managed?'good':'idle')}>{nativeClients.includes(d.ip)?'爱快':d.managed?tabs.managed:tabs.ordinary}</span>
           <ChevronDown size={18} aria-hidden/>
         </button>

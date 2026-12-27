@@ -61,7 +61,6 @@ svg{flex-shrink:0}
 .login form{width:min(100%,375px)}
 .login form .wordmark{display:none}
 .login h1{font-size:31px}
-.login form>p{color:var(--muted);margin:9px 0 34px}
 .login label:not(.remember){display:block;font-weight:600;margin:20px 0 8px;font-size:14px}
 .remember{font-size:14px;margin:20px 0 26px;cursor:pointer;width:fit-content}
 .remember input{width:16px;height:16px;margin:0}
@@ -120,7 +119,8 @@ label.device-target>span{flex:none;color:var(--muted);font-size:13px}
 .flowcard:after{right:-56%;top:-43%}
 .flowcard a{color:white}
 .path{display:flex;justify-content:space-between;align-items:center;margin:23px -4% 22px;flex:1}
-.path>div{position:relative;text-align:center;width:33.33%}
+.path>div{position:relative;text-align:center;flex:1;min-width:0}
+.flowcard>small{margin-top:6px;color:#f9efff}
 .path>div+div:before{content:"";position:absolute;width:calc(100% - 66px);border-top:2px dashed #ffffff88;top:23px;right:calc(50% + 33px)}
 .path>div+div:after{content:"";position:absolute;width:7px;height:7px;top:20px;right:calc(50% + 33px);transform:rotate(45deg);border:solid white;border-width:2px 2px 0 0}
 .path span{display:grid;place-items:center;background:#ffffff24;border:1px solid #ffffff55;width:49px;height:49px;margin:auto;border-radius:15px}
@@ -274,12 +274,15 @@ small,.hint{display:block;color:var(--muted);font-size:13px;font-weight:400}
 .today-status .device-target { min-width:0; flex:0 1 auto; }
 .today-status .tag { white-space:normal; }
 @media(max-width:600px) {
-  .today-console { gap:10px; }
-  .today-status { padding:9px 12px; }
-  .today-summary { gap:9px; font-size:13px; }
-  .today-summary img { width:60px; height:auto; }
-  .today-summary b { font-size:15px; }
-  .today-status .device-target { width:100%; }
+  .content:has(.today-console) { padding-top:10px; }
+  .today-console { gap:8px; }
+  .today-status { padding:8px 10px; flex-wrap:nowrap; }
+  .today-summary { gap:6px; font-size:13px; flex:1 0 54%; }
+  .today-summary img { width:clamp(32px, calc(20vw - 32px), 46px); height:auto; }
+  .today-summary>div { flex-direction:column; align-items:flex-start; gap:3px; }
+  .today-summary b { font-size:14px; }
+  .today-status .device-target { flex:1 1 44%; }
+  .today-status .device-target select { padding-inline:6px; min-height:44px; font-size:14px; }
   .today-status .device-target>span { display:none; }
   .lsq .today-heading .lsq-buttons { gap:4px; }
   .lsq .today-heading button { font-size:13px; padding-inline:9px; }
