@@ -220,24 +220,21 @@ function Reviews({notify}:{notify:Notify}):JSX.Element {
   }
   return <>
     {panel.problems}
-    <div className="lsm-line">
+    {pending&&<div className="lsm-line">
       <p>{note} 仅审阅重复出现且归属唯一的完整域名。</p>
-      <div className="lsm-buttons">
-        <button disabled={busy} aria-label="刷新审阅状态" onClick={refresh}><RefreshCw size={15}/></button>
-        <button disabled={busy} className="lsm-primary" onClick={()=>run(async()=>{
-          await post("/api/reviews/load",{});
-          const next=await read();
-          setTerm("");
-          setPending(true);
-          notify("已读取 "+next.received+" 条记录");
-        })}><Download size={15}/>{busy?"处理中…":verb}</button>
-      </div>
-    </div>
+      <button disabled={busy} className="lsm-primary" onClick={()=>run(async()=>{
+        await post("/api/reviews/load",{});
+        const next=await read();
+        setTerm("");
+        notify("已读取 "+next.received+" 条记录");
+      })}><Download size={15}/>{busy?"处理中…":verb}</button>
+    </div>}
     <div className="lsm-card">
       <div className="lsm-line">
         <div className="lsm-buttons">
           <button aria-pressed={pending} onClick={()=>setPending(true)}>待审阅 · {staged.length}</button>
           <button aria-pressed={!pending} onClick={()=>setPending(false)}>已批准 · {saved.length}</button>
+          <button disabled={busy} aria-label="刷新审阅状态" onClick={refresh}><RefreshCw size={15}/></button>
         </div>
         {(term||(pending?staged:saved).length>0)&&<label className="lsm-search"><Search size={16}/><input type="search" aria-label="搜索映射" placeholder="搜索应用、域名或分类" value={term} onChange={e=>setTerm(e.target.value)}/></label>}
       </div>
@@ -273,6 +270,7 @@ function JobRow({job,managed,busy,running,submit}:{
   const time=job.ready?draft?.time??job.time:job.time;
   const changed=enabled!==job.enabled||time!==job.time;
   const status=job.running?"running":job.status;
+  const editable=managed&&(job.ready||job.enabled);
   useEffect(()=>{
     if(!changed || !managed || (!job.ready&&!job.enabled))setDraft(null);
   },[changed,managed,job.ready,job.enabled]);
@@ -282,20 +280,18 @@ function JobRow({job,managed,busy,running,submit}:{
       <p>{note}</p>
       {job.reason&&<p className="lsm-warn">{job.reason}</p>}
     </div>
-    <div className="lsm-controls">
+    {editable?<div className="lsm-controls">
       <label><input type="checkbox" role="switch" aria-label={title+"每日定时"} checked={enabled}
-        disabled={!managed||busy||(!job.ready&&!job.enabled)} onChange={e=>setDraft({id,time,enabled:e.target.checked})}/>每日定时</label>
-      <input type="time" step={60} aria-label={title+"北京时间"} disabled={!managed||busy||!job.ready}
-        value={time} onChange={e=>setDraft({id,enabled,time:e.target.value.slice(0,5)})}/>
-      <button className="lsm-primary" disabled={busy||!managed||(!job.ready&&enabled)||!changed||!time}
+        disabled={busy} onChange={e=>setDraft({id,time,enabled:e.target.checked})}/>每日定时</label>
+      {job.ready&&<input type="time" step={60} aria-label={title+"北京时间"} disabled={busy}
+        value={time} onChange={e=>setDraft({id,enabled,time:e.target.value.slice(0,5)})}/>}
+      <button className="lsm-primary" disabled={busy||(!job.ready&&enabled)||!changed||!time}
         onClick={()=>submit({id,time,enabled})}>保存设置</button>
-      <button disabled={busy||!managed||!job.ready||running} onClick={()=>submit({id})}>
-        {job.running?"运行中…":"立即运行"}
-      </button>
-    </div>
+      {job.ready&&status!=="running"&&<button disabled={busy||running} onClick={()=>submit({id})}>立即运行</button>}
+    </div>:job.enabled&&<small>每日 {job.time}（北京时间）</small>}
     <div className="lsm-dates">
       <small><CalendarClock size={14}/>上次运行 {clock(job.lastAt)}　下次运行 {job.enabled?clock(job.nextAt):"定时关闭"}</small>
-      {changed&&<small className="lsm-warn">设置尚未保存</small>}
+      {editable&&changed&&<small className="lsm-warn">设置尚未保存</small>}
       {job.message&&<p className={status==="failed"?"lsm-warn":""} role="status">{job.message}</p>}
     </div>
   </article>;
@@ -347,7 +343,7 @@ function Updates({notify}:{notify:Notify}): JSX.Element {
     </div>
     {!data.managed&&<p className="lsm-warn">当前模式仅供查看。请在 Docker 主机运行 <code>sh start.sh review</code> 或 <code>sh start.sh gateway</code> 后管理任务。</p>}
     {data.jobs.map(job=><JobRow key={job.id} job={job} managed={data.managed} busy={busy} running={running} submit={submit}/>)}
-    <p>立即运行不会改变定时计划。GitHub 令牌和签名密钥只在 Docker 主机配置。</p>
+    {data.managed&&data.jobs.some(job=>job.ready)&&<p>立即运行不会改变定时计划。</p>}
   </>;
 }
 
