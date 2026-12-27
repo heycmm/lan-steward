@@ -89,6 +89,9 @@ def visible_width(page):
 def assert_layout(page):
     dims=visible_width(page)
     assert dims["body"]<=dims["viewport"]+1, dims
+    assert page.locator(".compact-time strong").evaluate_all(
+        "items=>items.every(e=>e.clientHeight<=parseFloat(getComputedStyle(e).lineHeight)+1 && e.scrollWidth<=e.clientWidth+1)"
+    ), "A usage reading wrapped or was clipped"
 
 def run(args):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
@@ -106,6 +109,7 @@ def run(args):
             context=browser.new_context(viewport=dict(width=width,height=850 if width<600 else 900),
                 is_mobile=width<600,has_touch=width<600,device_scale_factor=1,reduced_motion="reduce")
             page=context.new_page()
+            page.set_default_timeout(5000)
             # No system clipboard access; verify exactly what the product attempted to copy.
             page.add_init_script("""Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.qaCopied=text}},configurable:true});""")
             mutations=[]
@@ -122,6 +126,7 @@ def run(args):
             if not args.baseline:
                 verify_compact(page,origin,card,width,mutations,errors,args.screenshots)
                 verify_reward_search(context.new_page(),origin)
+                verify_rule_actions(context.new_page(),origin,width,args.screenshots)
             context.close()
         if not args.baseline:
             observe=copy.deepcopy(PLAN)
@@ -136,6 +141,9 @@ def run(args):
             card.wait_for()
             assert "共享观察" in card.inner_text() and "剩余" not in card.inner_text()
             assert "今日网络活跃" in card.inner_text()
+            expect(page.locator("nav a")).to_have_text(["今日","设备","管理"])
+            expect(page.get_by_role("button",name="新增观察")).to_be_visible()
+            expect(page.get_by_role("button",name="添加限制")).to_have_count(0)
             card.get_by_role("button",name="客厅平板 · 更多操作 1/2").click()
             assert page.get_by_role("dialog").get_by_text("提前休息").count()==0
             page.get_by_role("dialog").get_by_role("button",name="关闭").click()
@@ -173,6 +181,70 @@ def verify_readings(page,origin):
     assert not mutations, mutations
     print("missing, stale, conflict, measured zero and chart drill-down: PASS")
 
+def verify_rule_actions(page,origin,width,screenshots):
+    page.set_default_timeout(4500)
+    plan=copy.deepcopy(PLAN)
+    first=plan["policies"][2]
+    second=copy.deepcopy(first)
+    second["policy"]["id"]="native-1"
+    second["native"]["rule_id"]=13
+    first["native"]["session"]=dict(mode="enforce")
+    plan["policies"]=[first, second]
+    plan.update(meter="off",time_plans=True)
+    changes=[];reads=[]
+    mock(page,changes,plan)
+    def domains(route):
+        assert route.request.method=="GET"
+        reads.append(parse_qs(urlparse(route.request.url).query)["client"])
+        route.fulfill(json={"supported":True,"blocks":[]})
+    page.route("**/api/domain-blocks**",domains)
+    page.goto(origin+"/#devices")
+    page.get_by_role("button",name="学习手机 · 设备详情").click()
+    page.get_by_role("link",name="应用规则").click()
+    expect(page.get_by_role("heading",name="应用规则库")).to_be_visible()
+    expect(page.locator(".device-target")).to_have_count(1)
+    expect(page.get_by_role("button",name="选择规则")).to_have_count(2)
+    expect(page.get_by_text("域名阻断",exact=True)).to_have_count(1)
+    assert reads==[]
+    assert_layout(page)
+    if screenshots:page.screenshot(path=pathlib.Path(screenshots)/f"library-{width}.png")
+    page.get_by_text("域名阻断",exact=True).click()
+    expect(page.get_by_text("暂无域名阻断规则。")).to_be_visible()
+    assert reads==[[IPS[1]]]
+    assert_layout(page)
+    page.goto(origin+"/#quotas?client="+IPS[1]+"&policy=native-0")
+    page.get_by_role("button",name="编辑时间").click()
+    dialog=page.get_by_role("dialog")
+    expect(dialog).to_contain_text("学习手机")
+    expect(dialog).to_contain_text("爱快规则 #12")
+    expect(dialog.locator(".lsq-timing[open]")).to_have_count(0)
+    expect(dialog.get_by_role("spinbutton")).to_have_count(3)
+    assert dialog.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
+    assert dialog.locator(".lsq-periods label").evaluate_all(
+        "labels=>labels.every(l=>l.scrollWidth<=l.clientWidth+1 && l.clientHeight<=parseFloat(getComputedStyle(l).lineHeight)+1)")
+    if screenshots:page.screenshot(path=pathlib.Path(screenshots)/f"edit-{width}.png")
+    dialog.get_by_role("combobox",name="每日总额常用值").select_option("30")
+    dialog.get_by_role("combobox",name="每段时长常用值").select_option("60")
+    expect(dialog.get_by_role("spinbutton",name="每日总额")).to_have_value("30")
+    expect(dialog.get_by_role("spinbutton",name="每段时长")).to_have_value("60")
+    expect(dialog.get_by_role("alert")).to_contain_text("每段时长不能超过每日总额")
+    dialog.get_by_role("spinbutton",name="每日总额").fill("120")
+    expect(dialog.get_by_role("alert")).to_have_count(0)
+    dialog.get_by_text("计时方式与阈值",exact=True).click()
+    expect(dialog.get_by_role("spinbutton",name="计时阈值")).to_be_visible()
+    dialog.get_by_role("button",name="取消").click()
+    second["policy"]["id"]="native-0"
+    page.reload()
+    expect(page.get_by_role("alert")).to_contain_text("标识缺失或重复")
+    expect(page.locator(".compact-policy")).to_have_count(0)
+    page.goto(origin+"/#library?client="+IPS[1])
+    expect(page.get_by_role("alert")).to_contain_text("编号缺失或重复")
+    expect(page.get_by_role("button",name="选择规则")).to_have_count(0)
+    expect(page.get_by_text("域名阻断",exact=True)).to_have_count(0)
+    assert not changes,changes
+    page.close()
+    print(f"{width}: scoped rules, domain folding, time controls and ambiguous IDs PASS")
+
 def verify_reward_search(page,origin):
     plan=copy.deepcopy(PLAN)
     plan["time_plans"]=True
@@ -183,7 +255,11 @@ def verify_reward_search(page,origin):
         daily_seconds=10800,session_seconds=2100,restricted=False,boundary=0)
     mutations=[]
     mock(page,mutations,plan)
-    page.goto(origin+"/#rewards?client=192.0.2.2&policy=native-0")
+    page.goto(origin+"/#overview")
+    expect(page.locator("nav a")).to_have_text(["今日","设备","奖励","管理"])
+    page.locator('[data-policy="native-0"] .compact-more').click()
+    page.get_by_role("link",name="时段与奖励").click()
+    expect(page.get_by_role("combobox",name="设备与限制")).to_have_value("native-0")
     page.get_by_role("button",name="设置计划").click()
     dialog=page.get_by_role("dialog")
     dialog.get_by_role("button",name="自动奖励 · 0").click()
@@ -215,6 +291,12 @@ def verify_compact(page,origin,card,width,mutations,errors,screenshots):
         if screenshots:
             page.screenshot(path=str(pathlib.Path(screenshots)/f"{view}-{width}.png"))
     assert_layout(page)
+    expect(page.get_by_role("navigation")).to_have_count(1)
+    expect(page.locator("nav a")).to_have_text(["今日","设备","管理"])
+    expect(page.locator("nav a[aria-current]")).to_have_text("今日")
+    expect(page.get_by_role("heading",name="今日",exact=True)).to_have_count(1)
+    expect(page.locator(".compact-policy-grid")).to_have_count(1)
+    expect(page.locator('a[href^="#quotas"]')).to_have_count(0)
     assert card.bounding_box()["height"] <= (340 if width<600 else 315)
     assert "30 个应用" in card.inner_text()
     assert APPS[0] not in card.inner_text()
@@ -312,10 +394,20 @@ def verify_compact(page,origin,card,width,mutations,errors,screenshots):
     capture("compare")
     page.get_by_role("button",name="设备卡片").click()
     expect(page.locator(".usage-row")).to_have_count(0)
-    page.locator('[data-policy="scope-1"]').get_by_role("link",name="管理此配额").click()
+    second=page.locator('[data-policy="scope-1"]')
+    second.get_by_role("button",name="编辑配额").click()
+    expect(page.get_by_role("dialog")).to_contain_text("客厅平板")
+    page.get_by_role("dialog").get_by_role("button",name="关闭").click()
+    page.get_by_role("button",name="用时对比").click()
+    page.locator(".usage-row").nth(1).click()
     page.locator('[data-policy="scope-1"]').wait_for()
     expect(page.locator(".compact-policy")).to_have_count(1)
-    assert "scope-1" in page.url
+    assert "scope-1" in page.url and "#overview?" in page.url
+    page.get_by_role("link",name="清除筛选").click()
+    expect(page.locator(".compact-policy")).to_have_count(4)
+    page.goto(origin+"/#quotas?client=192.0.2.1&policy=scope-1")
+    expect(page.locator(".compact-policy")).to_have_count(1)
+    expect(second).to_be_visible()
     page.goto(origin+"/#quotas?client=192.0.2.2&policy=scope-0")
     page.get_by_role("alert").filter(has_text="该配额已不存在或与设备不匹配").wait_for()
     expect(page.locator(".compact-policy")).to_have_count(0)
@@ -326,7 +418,7 @@ def verify_compact(page,origin,card,width,mutations,errors,screenshots):
     page.locator('[data-policy="native-0"]').wait_for()
     expect(page.locator(".compact-policy")).to_have_count(1)
     page.goto(origin+"/#devices")
-    page.get_by_role("link",name="学习手机").wait_for()
+    page.get_by_role("button",name="学习手机 · 设备详情").wait_for()
     expect(page.locator(".device-info")).to_have_count(0)
     capture("devices")
     page.get_by_role("button",name="客厅平板 · 设备详情").click()
@@ -336,9 +428,24 @@ def verify_compact(page,origin,card,width,mutations,errors,screenshots):
     expect(page.locator(".device-info")).to_contain_text(DEVICES[1]["mac"])
     assert_layout(page)
     capture("device-open")
-    page.get_by_role("link",name="学习手机").click()
+    expect(page.locator(".device-actions a")).to_have_text(["查看用时","应用规则"])
+    expect(page.locator(".device-info .compact-policy")).to_have_count(0)
+    page.get_by_role("link",name="查看用时").click()
+    expect(page.locator(".compact-policy")).to_have_count(1)
+    expect(native).to_be_visible()
     assert "client=192.0.2.2" in page.url
-    page.goto(origin+"/#android")
+    page.get_by_role("link",name="管理",exact=True).click()
+    expect(page.locator(".settings-list a")).to_have_count(4)
+    expect(page.locator('a[href="#android"]')).to_have_count(1)
+    capture("manage")
+    page.get_by_role("link",name="网络详情").click()
+    expect(page.get_by_role("heading",name="转发路径")).to_be_visible()
+    expect(page.locator(".compact-policy")).to_have_count(0)
+    page.get_by_role("combobox",name="查看设备").select_option(IPS[1])
+    expect(page.locator(".flowcard")).to_contain_text(IPS[1])
+    assert_layout(page)
+    page.goto(origin+"/#more")
+    page.locator('.settings-list a[href="#android"]').click()
     # Web keeps its authenticated app distribution entrance.
     page.locator('a[href="/downloads/lan-steward.apk"]').wait_for(state="visible")
     assert_layout(page)

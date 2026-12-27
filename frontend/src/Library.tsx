@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { Ban, BookOpen, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, FolderOpen, Globe, Layers, Monitor, RefreshCw, Search, ShieldCheck, Undo2, X } from "lucide-react";
 import { dateTime, fmt, message, post, request, type Device, type Notify } from "./shared";
-import { DeviceTarget,deviceLink } from "./DeviceTarget";
+import { DeviceTarget } from "./DeviceTarget";
 import "./library.css";
 
 type Props = { devices:Device[]; client:string; notify:Notify; onChange:()=>void; };
@@ -195,16 +195,6 @@ function Confirm({review,busy,error,close,save}:{review:Review;busy:boolean;erro
   </dialog>;
 }
 
-export function NativeNotice({devices,client,page}:{devices:Device[];client:string;page:"library"|"tools"}):JSX.Element {
-  return <section className="panel stack">
-    <DeviceTarget page={page} devices={devices} client={client}/>
-    <div><h2>此设备由爱快管理</h2>
-      <p className="hint">爱快识别应用并执行原有阻断规则，NAS 负责计时。此设备不使用旁路网关的应用拦截或分类暂停。</p>
-    </div>
-    <a href={deviceLink("quotas",client)}>查看爱快规则与配额</a>
-  </section>;
-}
-
 export function Library({devices,client,notify,onChange}:Props):JSX.Element {
   const [tab,setTab]=useState<Tab>("可执行");
   const [live,setLive]=useState<Live|null>(null);
@@ -363,7 +353,7 @@ export function Library({devices,client,notify,onChange}:Props):JSX.Element {
   }
   return <section className="lsl">
     <div className="lsl-line lsl-title">
-      <div><h1>应用规则库</h1><p>按设备管理应用拦截，爱快应用标签仅供比对。</p></div>
+      <h1>应用拦截</h1>
       <button disabled={loading || busy} onClick={refresh}><RefreshCw size={16}/>{loading?"读取中":"刷新"}</button>
     </div>
     {error && <p role="alert">{error}</p>}
@@ -371,7 +361,7 @@ export function Library({devices,client,notify,onChange}:Props):JSX.Element {
     <div className="lsl-panel">
       <div className="lsl-line lsl-device">
         <DeviceTarget page="library" client={client} devices={devices}/>
-        <small>{live?(!state?"网关目录":simulated(state)?"模拟设备":state.revision?"订阅版本 "+state.revision:"本地规则")+" · "+fmt(counts.可执行)+" 个应用可执行":loading?"正在同步状态…":"未连接网关"}</small>
+        <small>{live?(!state?"网关目录":simulated(state)?"模拟设备":state.revision?"订阅版本 "+state.revision:"本地规则"):loading?"正在同步状态…":"未连接网关"}</small>
       </div>
       <div className="lsl-tabs" role="group" aria-label="目录视图">
         {tabs.map(name=><button key={name} aria-pressed={name===tab} onClick={()=>{setTab(name);reset();}}>

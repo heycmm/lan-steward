@@ -29,7 +29,7 @@ cd lan-steward
 STEWARD_MODE=demo docker compose -p lan-steward-demo up -d --build --wait
 ```
 
-打开 [使用配额](http://127.0.0.1:8788/#quotas)，选择一台设备和一个应用，再切换到另一台设备核对范围。这个回环入口没有登录保护。若 Docker 在远程机器上运行，请使用 [SSH 转发](docs/standalone.md#访问控制台)。
+打开 [今日](http://127.0.0.1:8788/#overview)，点「添加限制」选择设备和应用。保存后点卡片上的应用数量核对范围。这个回环入口没有登录保护。若 Docker 在远程机器上运行，请使用 [SSH 转发](docs/standalone.md#访问控制台)。
 
 停止演示并释放端口。
 

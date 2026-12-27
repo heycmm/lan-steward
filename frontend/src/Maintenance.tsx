@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } fr
 import { CalendarClock, Check, ChevronDown, Download, Pause, Play, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { dateTime, duration, fmt, message, post, request, type Device, type Notify } from "./shared";
 import { DeviceTarget } from "./DeviceTarget";
-import { blockingScope, NativeNotice, ruleScope } from "./Library";
+import { blockingScope, ruleScope } from "./Library";
 import "./maintenance.css";
 
 type Props = {notify: Notify; client: string};
@@ -351,25 +351,21 @@ function Updates({notify}:{notify:Notify}): JSX.Element {
   </>;
 }
 
-const sections={policy:"设备策略",reviews:"规则审阅",updates:"规则更新"};
+const sections={reviews:"规则审阅",updates:"规则更新"};
 type Section = keyof typeof sections;
-export function Maintenance({notify,client,devices,native}:Props & {devices:Device[];native:boolean}): JSX.Element {
-  if(native)return <NativeNotice devices={devices} client={client} page="tools"/>;
-  return <LocalMaintenance devices={devices} client={client} notify={notify}/>;
-}
-
-function LocalMaintenance({notify,client,devices}:Props & {devices:Device[]}): JSX.Element {
-  const [section,setSection]=useState<Section>("policy");
+export function Maintenance({notify,client,devices}:Props & {devices:Device[]}): JSX.Element {
+  const [section,setSection]=useState<Section>("reviews");
+  if(client)return <section className="lsm">
+    <h1>设备策略</h1>
+    <DeviceTarget page="tools" devices={devices} client={client}/>
+    <DeviceTools key={client} client={client} notify={notify}/>
+  </section>;
   return <section className="lsm">
-    <div className="lsm-tabs" role="group" aria-label="策略和维护">
+    <h1>规则维护</h1>
+    <div className="lsm-tabs" role="group" aria-label="规则维护">
       {(Object.keys(sections) as Section[]).map(key=><button key={key} aria-pressed={section===key}
         onClick={()=>setSection(key)}>{sections[key]}</button>)}
     </div>
-    {section==="policy"&&<>
-      <DeviceTarget page="tools" devices={devices} client={client}/>
-      {client?<DeviceTools key={client} client={client} notify={notify}/>:<p>选择设备后可以管理分类暂停、试算规则和分析活动。</p>}
-    </>}
-    {section==="reviews"&&<Reviews notify={notify}/>}
-    {section==="updates"&&<Updates notify={notify}/>}
+    {section==="reviews"?<Reviews notify={notify}/>:<Updates notify={notify}/>}
   </section>;
 }

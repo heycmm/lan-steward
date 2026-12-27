@@ -1,8 +1,8 @@
 import {useRef,useState} from 'react'
 import {AlarmClockPlus,CalendarClock,ChevronRight,Clock3,Plus,Settings2,Sparkles} from 'lucide-react'
 import {dateTime,duration,message,post,request,type Device,type Notify} from './shared'
-import {Modal,policyOrdinals,type Item,type Snapshot} from './Quotas'
-import {deviceLink,policyLink} from './DeviceTarget'
+import {Modal,policyOrdinals,uniquePolicyIDs,type Item,type Snapshot} from './Quotas'
+import {deviceLink} from './DeviceTarget'
 import {Minutes,PlanEditor,TargetField,type PlanSection} from './PlanEditor'
 import {applies,award,beijing,checkAward,checkPlan,clock,dateOf,defaultPlan,describe,effectivePolicy,goal,id,isToday,sessionLeft,todaySeconds,targets,targetNames,timeSpan,todayWindows,type Grant,type PlanStatus,type Target,type TimePlan} from './timePlan'
 import './rewards.css'
@@ -218,7 +218,9 @@ type Props={plan:Snapshot;devices:Device[];client:string;initialId:string;notify
 export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:Props){
   const [choice,open]=useState<Choice|null>(null)
   const [limit,more]=useState(5)
-  const candidates=plan.policies.filter((x):x is Selection=>!!x.time_plan&&(!client||x.policy.clients.includes(client)))
+  const ids=uniquePolicyIDs(plan.policies)
+  const eligible=plan.policies.filter((x):x is Selection=>!!x.time_plan&&(!client||x.policy.clients.includes(client)))
+  const candidates=eligible.filter(x=>ids.has(x.policy.id))
   const ordinals=policyOrdinals(plan.policies)
   const [selected,choose]=useState(initialId||candidates.find(i=>i.policy.enabled)?.policy.id||candidates[0]?.policy.id||'')
   const item=candidates.find(i=>i.policy.id===selected)
@@ -227,7 +229,7 @@ export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:
   const valid=!!item&&isToday(item,now)
   const ready=valid&&!stale&&!item.conflict&&item.native?.confirmed!==false&&!!item.time_plan.version
   const entries=[...(item?.state.rewards?.entries??[])].reverse()
-  if(!plan.time_plans||plan.observe_only)return <div role="status">此网关当前未启用时段与奖励。<a href="#quotas">查看配额</a></div>
+  if(!plan.time_plans||plan.observe_only)return <div role="status">此网关当前未启用时段与奖励。<a href="#overview">返回今日</a></div>
   const verified=(fresh:Snapshot)=>{
     open(null);onReadback(fresh);more(5)
     show(choice?.action==='save'?initialPanel(fresh.policies.find(i=>i.policy.id===selected)?.policy.plan):'entries')
@@ -235,11 +237,11 @@ export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:
   }
   return <div className="lsq rewards">
     <div className="rw-row rw-heading"><h1>时段与奖励</h1>
-      {item&&<a href={policyLink(item.policy.clients[0],item.policy.id)}>调整配额<ChevronRight size={15}/></a>}
     </div>
-    {!candidates.length?<div className="panel rw-stack">
-      <h2>先为设备设置限制</h2><a href={client?deviceLink('quotas',client):'#quotas'}>设置配额</a>{client&&<a href="#rewards">查看其他设备</a>}
-    </div>:<>
+    {eligible.length!==candidates.length&&<p role="alert">部分限制编号缺失或重复，请先核对。</p>}
+    {!candidates.length?(!eligible.length&&<div className="panel rw-stack">
+      <h2>先为设备设置限制</h2><a href={client?deviceLink('overview',client):'#overview'}>前往今日</a>{client&&<a href="#rewards">查看其他设备</a>}
+    </div>):<>
       <div className="rw-row rw-selector">
         <label><select aria-label="设备与限制" value={selected} onChange={e=>{
           const next=e.currentTarget.value
