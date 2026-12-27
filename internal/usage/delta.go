@@ -18,9 +18,11 @@ type Snapshot struct {
 	Online      bool
 	OnlineSince int64
 	// DeviceBytes is usable only if both directions were available.
-	DeviceBytes int64
-	DeviceValid bool
-	Apps        []App
+	DeviceBytes   int64
+	DownloadBytes int64
+	UploadBytes   int64
+	DeviceValid   bool
+	Apps          []App
 }
 
 // Scope is compiled only after the application selectors have been verified.

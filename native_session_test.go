@@ -57,6 +57,15 @@ func TestNativeSessionAccounting(t *testing.T) {
 					if i == 60 && (test.meter.run.view.CandidateSeconds != 60 || test.meter.run.view.EstimatedSeconds != 0) {
 						t.Fatal("charged unconfirmed evidence")
 					}
+					if mode == sessionEnforce && i >= 60 && i < 120 {
+						n := test.status(at)
+						n.Online, n.Confirmed, n.Ready, n.LastSample = true, true, true, at
+						row := usageView{Policy: item.Policy, State: item.State, Native: &n}
+						clock := row.displayClock(at, test.meter.run.projectFrom)
+						if clock == nil || clock.From != 1797120060 || clock.Until <= at || row.State.Used != 480 {
+							t.Fatalf("second %d: view did not advance independently of the settled counter", i)
+						}
+					}
 				}
 				v := test.status(1797120120).Session
 				if v.Reports != 2 || v.EstimatedSeconds != 120 || v.ChargedSeconds != item.State.Used-480 {
@@ -80,7 +89,7 @@ func TestNativeSessionAccounting(t *testing.T) {
 					t.Fatal("missing session view")
 				}
 				test.meter.run = test.meter.run.interrupted("offline")
-				if test.meter.run.history != nil || test.meter.run.view.CandidateSeconds != 0 || test.meter.run.view.EstimatedSeconds != 120 {
+				if test.meter.run.history != nil || test.meter.run.projectFrom != 0 || test.meter.run.view.CandidateSeconds != 0 || test.meter.run.view.EstimatedSeconds != 120 {
 					t.Fatal("offline history")
 				}
 			})

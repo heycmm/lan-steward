@@ -45,6 +45,7 @@ type nativeTimer struct {
 	// holds usage.mu. Both meter and view are published under usage.mu.
 	op       sync.Mutex
 	meter    nativeMeter
+	traffic  deviceHistory
 	scope    usage.Scope
 	view     nativeStatus
 	nextPoll time.Time
@@ -183,7 +184,7 @@ func (f nativeFrame) transition(plan nativePlan, view nativeStatus, snapshot usa
 	return f, view, nil
 }
 
-func (s *service) publishNative(n *nativeTimer, f nativeFrame, view nativeStatus, at int64) error {
+func (s *service) publishNative(n *nativeTimer, f nativeFrame, view nativeStatus, snapshot usage.Snapshot, at int64) error {
 	q := s.usage
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -192,6 +193,11 @@ func (s *service) publishNative(n *nativeTimer, f nativeFrame, view nativeStatus
 		n.view.Ready = false
 		n.view.Status = "配额保存失败，重新采样"
 		return err
+	}
+	if view.Ready && view.Online && f.item.Policy.Enabled && !f.item.Conflict {
+		n.traffic = n.traffic.observe(snapshot, at)
+	} else {
+		n.traffic = deviceHistory{}
 	}
 	n.meter, n.view, q.activity[n.ID] = f.meter, view, f.live
 	return nil
@@ -246,7 +252,7 @@ func (s *service) tickNative(ctx context.Context, n *nativeTimer, origin time.Ti
 	if err != nil {
 		slog.Warn("session sample discarded", "rule_id", n.Rule.ID, "error", err)
 	}
-	if err := s.publishNative(n, next, view, at); err != nil {
+	if err := s.publishNative(n, next, view, snapshot, at); err != nil {
 		return err
 	}
 	a := next.item

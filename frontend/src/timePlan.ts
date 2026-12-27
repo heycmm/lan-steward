@@ -1,4 +1,4 @@
-import type {Item,Policy} from './Quotas'
+import type {Item,Policy,Snapshot} from './Quotas'
 
 export type Target='daily'|'session'|'both'
 export interface Period { date?:string; weekdays?:number[]; start_minute:number; end_minute:number }
@@ -37,6 +37,22 @@ export function isToday(item:Item,now:number):boolean{
 export function todaySeconds(item:Item,now:number):number|null{
   const seconds=item.state.used
   return !item.conflict&&isToday(item,now)&&Number.isSafeInteger(seconds)&&seconds>=0&&seconds<=86400?seconds:null
+}
+// Keep previews out of persisted totals, reward eligibility and quota edits.
+export function projectedSeconds(item:Item,plan:Snapshot,now:number):number{
+  const {projection:clock,native,state:s,policy:p}=item
+  if(!clock||!p.enabled||plan.mode==='preview'||plan.error||item.reason||item.conflict||item.time_plan?.restricted||
+     s.gap||s.pending||s.frozen||s.rest_until||!isToday(item,now)||now<plan.server_time||now-plan.server_time>7||
+     !Number.isSafeInteger(s.last_sample)||s.last_sample>plan.server_time||plan.server_time-s.last_sample>3||
+     !Number.isSafeInteger(clock.from)||!Number.isSafeInteger(clock.until)||clock.from<=0||clock.from>s.last_sample||
+     !isToday(item,clock.from)||clock.until<=clock.from)return 0
+  if(native?(!native.online||!native.ready||!native.confirmed||native.enabled||native.last_sample!==s.last_sample)
+           :(!plan.healthy||plan.meter==='off'))return 0
+  const limits=effectivePolicy(item)
+  if(p.clock==='traffic'&&limits.session_seconds&&(!Number.isSafeInteger(s.session_used)||s.session_used<0))return 0
+  return Math.max(0,Math.min(Math.min(now,clock.until)-clock.from,
+    (limits.daily_seconds||86400)-s.used,
+    p.clock==='traffic'&&limits.session_seconds?limits.session_seconds-s.session_used:86400))
 }
 export function sessionLeft(item:Item,now:number):number|null{
   const {state:s,policy:p}=item

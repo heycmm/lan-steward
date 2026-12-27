@@ -152,6 +152,7 @@ def run(args):
             assert not mutations
             print("observe: PASS")
             verify_readings(context.new_page(),origin)
+            verify_live(context.new_page(),origin,args.screenshots)
             context.close()
         browser.close()
     server.shutdown()
@@ -211,6 +212,49 @@ def verify_maintenance(page,origin,width,screenshots):
     assert_layout(page)
     assert not errors and not writes,(errors,writes)
     print(f"{width}: review, offline, read-only, disabled and editable schedules, logs PASS")
+
+def verify_live(page,origin,screenshots):
+    plan=copy.deepcopy(PLAN)
+    row=plan["policies"][2]
+    # Use a fixed midday so a test at Beijing midnight cannot cross quota days.
+    at=1798768800
+    plan.update(server_time=at,last_sample=at,policies=[row])
+    row["state"].update(day="2027-01-01",last_sample=at,last_charged=at-7,used=1083,session_used=1083)
+    row["native"].update(last_sample=at)
+    row["projection"]={"from":at-7,"until":at+7}
+    row["traffic"]=dict(end=at,samples=[
+        None if i==24 else [((i+4)%12)**3*1024, (i%7)**3*600] for i in range(60)])
+    mutations=[]
+    mock(page,mutations,plan)
+    page.goto(origin+"/#overview")
+    card=page.locator('[data-policy="native-0"]')
+    expect(card.locator(".compact-time strong")).to_have_text("00:18:10")
+    expect(card.locator(".compact-time")).to_contain_text("全天剩余 02:41:50")
+    card.locator(".compact-metrics").click()
+    chart=card.get_by_role("region",name="设备流量")
+    expect(chart).to_contain_text("有效 59 秒")
+    slider=chart.get_by_role("slider")
+    slider.focus()
+    slider.press("ArrowLeft")
+    expect(chart.get_by_role("button",name="回到实时")).to_be_visible()
+    assert_layout(page)
+    if screenshots:
+        chart.screenshot(path=str(pathlib.Path(screenshots)/"traffic-small.png"))
+    chart.get_by_role("button",name="回到实时").click()
+    plan.update(server_time=at+5,last_sample=at+5)
+    row["native"].update(last_sample=at+5)
+    row["state"].update(used=1202,session_used=1202,last_charged=at+5,last_sample=at+5)
+    row["traffic"].update(end=at+5)
+    row["traffic"]["samples"][-1]=[65536,32768]
+    del row["projection"]
+    expect(card.locator(".compact-time strong")).to_have_text("00:20:02")
+    expect(card.locator(".compact-time")).to_contain_text("全天剩余 02:39:58")
+    expect(chart).to_contain_text("下载 64 KiB/s")
+    expect(chart).to_contain_text("上传 32 KiB/s")
+    row["native"].update(online=False)
+    expect(chart).to_have_count(0)
+    assert not mutations
+    print("live: projected counters, settlement, missing seconds, traffic inspection, offline PASS")
 
 def verify_readings(page,origin):
     plan=copy.deepcopy(PLAN)

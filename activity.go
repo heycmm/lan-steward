@@ -32,6 +32,7 @@ type activity struct {
 	end            int64
 	videoWindow    [videoBurstWindow]int64
 	videoAt        int64
+	rates          *rateHistory
 }
 
 type counts struct {
