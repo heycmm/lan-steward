@@ -1,0 +1,11 @@
+.lsq .flow-minute {display:grid; min-width:0; gap:7px; border-radius:17px; background:var(--lsq-tint); padding:12px}
+.lsq .flow-minute>div {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 10px;min-width:0}
+.lsq .flow-minute>div:first-child {min-height:40px}
+.lsq .flow-minute strong,.lsq .flow-minute button {display:inline-flex;gap:3px;align-items:center;font-size:14px}
+.lsq .flow-minute button {min-height:40px;padding:0 3px;color:var(--brand);background:transparent;border:none}
+.lsq .flow-down {color:var(--brand)}
+.lsq .flow-up {color:var(--good)}
+.lsq .flow-plot {position:relative;min-width:0}
+.lsq .flow-plot:focus-within {outline:2px solid var(--brand);outline-offset:2px;border-radius:7px}
+.lsq .flow-plot svg {width:100%;height:112px}
+.lsq .flow-plot input[type=range] {position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:crosshair;touch-action:pan-y}

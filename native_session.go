@@ -52,7 +52,9 @@ type sessionView struct {
 // History is immutable once published. Only the latest two complete reports
 // are retained; no addresses or application IDs go into the comparison log.
 type sessionRun struct {
-	view         sessionView
+	view sessionView
+	// Display only. Every interruption, silent minute or miss clears the anchor.
+	projectFrom  int64
 	history      *session.History
 	confirmed    *confirmation
 	report       appReport
@@ -189,6 +191,9 @@ func (r sessionRun) confirmWindow(hits []int64, at int64) (sessionRun, int64, er
 		v.Status = "本批未达到会话门槛"
 	}
 	result := sessionRun{view: v, history: &next}
+	if len(hits) > 0 {
+		result.projectFrom = at
+	}
 	if added > 0 && r.history != nil {
 		result.confirmed = &confirmation{prior: r.history, hits: hits, seconds: r.seconds}
 	}

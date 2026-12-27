@@ -5,7 +5,8 @@ import { RulePicker, type RuleEntry, type RuleGroup } from "./RulePicker";
 import { RuleEditor } from "./RuleEditor";
 import {DeviceTarget,deviceLink} from "./DeviceTarget";
 import {UsageComparison, type State} from "./Overview";
-import {effectivePolicy, rewardLink, sessionLeft, todaySeconds, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
+import {effectivePolicy, projectedSeconds, rewardLink, sessionLeft, todaySeconds, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
+import { LiveTraffic, type TrafficMinute } from "./LiveTraffic";
 import "./quotas.css";
 
 type Props = {
@@ -54,6 +55,8 @@ export type NetworkActivity={at:number;bytes:number;apps:AppActivity[];history:s
 export type Item = Coverage & LocalSession & {
   native?:NativeRule;
   activity?:NetworkActivity;
+  traffic?:TrafficMinute;
+  projection?:{from:number;until:number};
   time_plan?:PlanStatus;
   policy: Policy; confirmed: boolean; reason: ""|"daily"|"rest"|"schedule"; flows: number; conflict: boolean;
   state: TrafficSample & {rewards?:Ledger; day?: string; used: number; session_used: number; deadline: number; gaps: number};
@@ -597,8 +600,11 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
   const first=devices.find(d=>d.ip===p.clients[0]);
   const preview=plan.mode==="preview";
   const running=p.enabled && !!s.deadline && !reason && p.clock==="elapsed";
-  const remaining=observe?null:sessionLeft(item,now);
-  const totalUsed=todaySeconds(item,now);
+  const recorded=todaySeconds(item,now);
+  const extra=recorded===null?0:projectedSeconds(item,plan,now);
+  const left=observe?null:sessionLeft(item,now);
+  const remaining=left===null||p.clock==="elapsed"?left:Math.max(0,left-extra);
+  const totalUsed=recorded===null?null:recorded+extra;
   const limit=!observe&&p.enabled&&p.daily_seconds>0&&totalUsed!==null?p.daily_seconds:0;
   const dailyRemaining=limit&&totalUsed!==null?Math.max(0,limit-totalUsed):null;
   const stale=reason==="rest" && s.rest_until>0 && s.rest_until<=now;
@@ -628,7 +634,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
   const progress=limit&&totalUsed!==null?Math.min(100,totalUsed/limit*100):0;
   const reading=totalUsed===null?"待核对":elapsed(totalUsed);
   const balance=dailyRemaining!==null?"全天剩余 "+elapsed(dailyRemaining):remaining!==null?"本段剩余 "+elapsed(remaining):"";
-  const metric=observe?"今日网络活跃":"今日已用";
+  const metric=(observe?"今日网络活跃":"今日已用")+(extra>0?" · 预计":"");
   const cancelHold=()=>{held.current=null};
   function showActions(){cancelHold();setCopied("");setDialog("actions")}
   function pointerDown(e:ReactPointerEvent<HTMLDivElement>){
@@ -695,7 +701,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
         </button>
         <div className="compact-status">
           <span className={classState}>{status}</span>
-          {totalUsed!==null&&!!s.estimated_today&&<small>含估算</small>}
+          {totalUsed!==null&&!extra&&!!s.estimated_today&&<small>含估算</small>}
           {plan.time_plans&&!observe&&!conflict&&totalUsed!==null&&item.time_plan&&
             (!!item.time_plan.bonus_seconds||!!p.plan?.rules?.length||!!p.plan?.windows?.length||item.time_plan.restricted)&&
             <a className="compact-text compact-earned" href={rewardLink(item)}
@@ -715,6 +721,8 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
       </footer>
     </div>
     {expanded&&<section className="compact-evidence" aria-label="计时与策略详情">
+      {extra>0&&recorded!==null&&<small>已记录 {elapsed(recorded)} · 待校准 +{extra} 秒</small>}
+      {!preview&&p.enabled&&!conflict&&<LiveTraffic item={item} now={now} at={at}/>}
       <div className="compact-addresses"><b>设备地址</b>{p.clients.map(ip=><small key={ip}>{ip}{devices.find(d=>d.ip===ip)?.mac?" · "+devices.find(d=>d.ip===ip)?.mac:""}</small>)}</div>
       {native&&<p>爱快规则 #{native.rule_id} · {ruleState(native)} · {native.last_sample?"采样 "+at(native.last_sample):"暂无采样"}</p>}
       <div className="lsq-bars">

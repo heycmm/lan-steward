@@ -108,7 +108,7 @@ func TestActivityRereadsInconsistentOnlineTable(t *testing.T) {
 		}
 	})
 	got, err := reader.Sample(t.Context(), activityIP, activityMAC)
-	if err != nil || !got.DeviceValid || got.DeviceBytes != 4294967305 || got.OnlineSince != 1700000001 || reads.Load() != 3 {
+	if err != nil || !got.DeviceValid || got.DeviceBytes != 4294967305 || got.UploadBytes != 4294967296 || got.DownloadBytes != 9 || got.OnlineSince != 1700000001 || reads.Load() != 3 {
 		t.Fatalf("expected only the fresh online snapshot: %v", err)
 	}
 	_, err = reader.Sample(t.Context(), activityIP, activityMAC)

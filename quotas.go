@@ -333,6 +333,7 @@ func (s *service) advance(batch *meter.Sample, now int64) error {
 			} else {
 				item, live = samplePolicy(item, observedTraffic, sampleAt, q.activity[id])
 			}
+			live.rates = q.activity[id].rates.matched(live.At, live.Bytes, sampleAt)
 			q.activity[id] = live
 		case missed && !before.Gap:
 			if r, ok := q.sessions[item.Policy.ID]; ok {

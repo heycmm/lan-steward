@@ -15,6 +15,8 @@ import (
 )
 
 type usageView struct {
+	Projection     *projection    `json:"projection,omitempty"`
+	Traffic        *rateHistory   `json:"traffic,omitempty"`
 	TimePlan       *timePlanView  `json:"time_plan,omitempty"`
 	Session        *localStatus   `json:"session,omitempty"`
 	Native         *nativeStatus  `json:"native,omitempty"`
@@ -89,15 +91,16 @@ func (s *service) usageView() quotaView {
 	}
 	for _, a := range q.items {
 		a.State = quota.Tick(a.Policy, a.State, now)
+		timer := s.timerFor(a.Policy.ID)
 		var plan *timePlanView
 		if !v.ObserveOnly {
-			plan = planView(a, s.timerFor(a.Policy.ID), idx, now)
+			plan = planView(a, timer, idx, now)
 		}
 		reason := quota.Reason(a.Policy, a.State, now)
 		active := reason != "" && q.confirmed && !a.State.Pending && !a.Conflict
 		var native *nativeStatus
-		if n := s.timerFor(a.Policy.ID); n != nil {
-			view := n.status(now)
+		if timer != nil {
+			view := timer.status(now)
 			native = &view
 			active = reason != "" && !a.State.Pending && view.Confirmed && view.Enabled
 		}
@@ -141,7 +144,19 @@ func (s *service) usageView() quotaView {
 				active = false
 			}
 		}
-		v.Policies = append(v.Policies, usageView{TimePlan: plan, Session: session, Native: native, Activity: live, AppConnections: appConnections, AppFlows: appFlows, FlowCount: count, Conflict: a.Conflict, Policy: a.Policy, State: a.State, Reason: reason, Confirmed: active})
+		row := usageView{TimePlan: plan, Session: session, Native: native, Activity: live, AppConnections: appConnections, AppFlows: appFlows, FlowCount: count, Conflict: a.Conflict, Policy: a.Policy, State: a.State, Reason: reason, Confirmed: active}
+		if a.Policy.Enabled && !a.Conflict && !s.demo && !s.preview && !v.Standby {
+			if timer != nil {
+				if native.Online && native.Ready && native.Confirmed {
+					row.Traffic = timer.traffic.rates
+					row.Projection = row.displayClock(now, timer.meter.run.projectFrom)
+				}
+			} else if live != nil && v.Healthy {
+				row.Traffic = live.rates
+				row.Projection = row.displayClock(now, q.sessions[a.Policy.ID].projectFrom)
+			}
+		}
+		v.Policies = append(v.Policies, row)
 		if native != nil {
 			continue
 		}

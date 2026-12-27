@@ -236,6 +236,8 @@ func decodeOnline(rows []json.RawMessage) (onlineTable, error) {
 			owner.device = ClientSnapshot{Online: true, OnlineSince: row.Timestamp}
 			if row.Up != nil && row.Down != nil {
 				owner.device.DeviceBytes = *row.Up + *row.Down
+				owner.device.DownloadBytes = *row.Down
+				owner.device.UploadBytes = *row.Up
 				owner.device.DeviceValid = true
 			}
 		}
