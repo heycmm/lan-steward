@@ -169,16 +169,16 @@ function DeviceTools({client,notify}:Props): JSX.Element {
             <p>{result.app.name ? result.app.name+" · "+result.app.category : "未命中应用映射"}</p>
           </div>}
         </div>
-        <div className="lsm-card">
+        {data.model&&<div className="lsm-card">
           <h2>AI 分类分析</h2>
-          <p>{data.model?"只向已配置模型发送分类名称、查询次数与参考值。模型仅给出建议。":"尚未配置模型。请在服务端设置 AI_ENDPOINT 与 AI_MODEL 后重启。"}</p>
-          {data.model&&<button disabled={busy||!rows.some(row=>row.queries>0)} onClick={()=>run(async()=>{
+          <p>只向已配置模型发送分类名称、查询次数与参考值。模型仅给出建议。</p>
+          <button disabled={busy||!rows.some(row=>row.queries>0)} onClick={()=>run(async()=>{
             setAdvice(null);
             setAdvice(await post<Advice>("/api/advise",{client:data.client}));
-          })}><Sparkles size={16}/>分析今日请求</button>}
-          {data.model&&!rows.some(row=>row.queries>0)&&<small>今天尚无已分类的请求。</small>}
+          })}><Sparkles size={16}/>分析今日请求</button>
+          {!rows.some(row=>row.queries>0)&&<small>今天尚无已分类的请求。</small>}
           {advice&&<div className="lsm-result" role="status"><b>{advice.category} · {({observe:"继续观察",review:"人工复核",limit:"考虑限制"})[advice.advice.action]}</b><p>{advice.advice.reason}</p></div>}
-        </div>
+        </div>}
       </div>
     </div>
   </>;
@@ -239,7 +239,7 @@ function Reviews({notify}:{notify:Notify}):JSX.Element {
           <button aria-pressed={pending} onClick={()=>setPending(true)}>待审阅 · {staged.length}</button>
           <button aria-pressed={!pending} onClick={()=>setPending(false)}>已批准 · {saved.length}</button>
         </div>
-        <label className="lsm-search"><Search size={16}/><input type="search" aria-label="搜索映射" placeholder="搜索应用、域名或分类" value={term} onChange={e=>setTerm(e.target.value)}/></label>
+        {(term||(pending?staged:saved).length>0)&&<label className="lsm-search"><Search size={16}/><input type="search" aria-label="搜索映射" placeholder="搜索应用、域名或分类" value={term} onChange={e=>setTerm(e.target.value)}/></label>}
       </div>
       {pending && fresh&&<p>读取 {data.received} 条 · 已覆盖 {data.covered} · 通用分类 {data.generic} · 排除 {data.excluded} · {duration(Math.floor(expires-now))} 后过期</p>}
       {items.map(m=>{

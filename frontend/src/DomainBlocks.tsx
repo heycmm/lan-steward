@@ -5,30 +5,32 @@ import { message, post, request, type Notify } from "./shared";
 type DomainBlock = { id:string; client:string; domain:string; ips:string[]; rule_id:number; created:number };
 type View = { supported:boolean; blocks:DomainBlock[] };
 
-export function DomainBlocks({client,notify}:{client:string;notify?:Notify}):JSX.Element {
+export function DomainBlocks({client,notify,revision}:{client:string;notify?:Notify;revision:number}):JSX.Element {
   const [blocks,setBlocks]=useState<DomainBlock[]>([]);
   const [supported,setSupported]=useState(true);
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState(false);
   const [domain,setDomain]=useState("");
   const [error,setError]=useState("");
+  const [readError,setReadError]=useState("");
+  const disabled=busy||loading||!!readError||!supported;
 
-  async function load():Promise<void> {
-    if(!client){setBlocks([]);setLoading(false);return;}
-    setLoading(true);setError("");
-    try {
-      const view=await request<View>("/api/domain-blocks?client="+encodeURIComponent(client));
+  useEffect(()=>{
+    if(!client||busy)return;
+    let current=true;
+    setLoading(true);setReadError("");
+    request<View>("/api/domain-blocks?client="+encodeURIComponent(client)).then(view=>{
+      if(!current)return;
       setSupported(view.supported!==false);
       setBlocks((view.blocks||[]).filter(b=>b.client===client));
-    } catch(e) {
-      setError(message(e));
-    } finally { setLoading(false); }
-  }
-  useEffect(()=>{void load();},[client]);
+    }).catch(e=>{if(current)setReadError(message(e))})
+      .finally(()=>{if(current)setLoading(false)});
+    return ()=>{current=false};
+  },[client,revision,busy]);
 
   async function add():Promise<void> {
     const value=domain.trim().toLowerCase();
-    if(!client||!value||busy||loading||!supported)return;
+    if(!client||!value||disabled)return;
     if(!window.confirm("为 "+client+" 添加 "+value+" 的域名阻断？将立即拦截该设备到解析 IP 的 80、443 和 8080 端口，可能影响其他共用该 IP 的网站。"))return;
     setBusy(true);setError("");
     try {
@@ -42,7 +44,7 @@ export function DomainBlocks({client,notify}:{client:string;notify?:Notify}):JSX
   }
 
   async function remove(block:DomainBlock):Promise<void> {
-    if(busy)return;
+    if(disabled)return;
     if(!window.confirm("删除该域名阻断？将移除设备 "+block.client+" 到 "+block.domain+" 对应 IP 的爱快阻断规则。"))return;
     setBusy(true);setError("");
     try {
@@ -55,29 +57,27 @@ export function DomainBlocks({client,notify}:{client:string;notify?:Notify}):JSX
   }
 
   return <div className="stack" style={{marginTop:16,paddingTop:16,borderTop:"1px solid var(--line, #dce5f2)"}}>
-    <div className="between">
-      <p className="hint">仅阻断这台设备到解析 IP 的 80、443 和 8080 端口。IP 变更后需重新添加。</p>
-      <button type="button" className="icon" disabled={loading||busy} onClick={()=>void load()} aria-label="刷新域名阻断"><RefreshCw size={16}/></button>
-    </div>
+    {supported&&<p className="hint">仅阻断解析 IP 的 80、443 和 8080 端口，可能影响共用 IP 的网站。IP 变更后需重新添加。</p>}
     {!supported && <p className="hint">当前实例未连接爱快，无法使用爱快域名阻断。</p>}
-    {error && <p role="alert">{error}</p>}
-    {!loading && supported && !error && !blocks.length && <p className="hint">暂无域名阻断规则。</p>}
+    {error && <p role="alert">上次操作未确认。{error}</p>}
+    {readError && <p role="alert">无法核对域名规则，请刷新。{readError}</p>}
+    {loading&&<p role="status">正在读取域名规则…</p>}
     {blocks.map(block=><div key={block.id} className="between" style={{padding:"8px 0",borderBottom:"1px solid var(--line, #eef2f7)"}}>
       <div>
         <strong>{block.domain}</strong>
         <p className="hint" style={{margin:"3px 0 0"}}>解析 IP：{block.ips.join("、")} · 爱快 ACL #{block.rule_id} · {new Date(block.created*1000).toLocaleString("zh-CN")}</p>
       </div>
-      <button type="button" disabled={busy} onClick={()=>void remove(block)} aria-label={"删除域名阻断 "+block.domain}><Trash2 size={15}/>删除</button>
+      <button type="button" disabled={disabled} onClick={()=>void remove(block)} aria-label={"删除域名阻断 "+block.domain}><Trash2 size={15}/>删除</button>
     </div>)}
-    <div className="lsl-line" style={{gap:8,alignItems:"center"}}>
+    {supported&&<div className="lsl-line" style={{gap:8,alignItems:"center"}}>
       <label style={{flex:1}}>
-        <input type="text" aria-label="添加域名阻断" placeholder="完整域名" value={domain} disabled={loading||busy||!supported}
+        <input type="text" aria-label="添加域名阻断" placeholder="完整域名" value={domain} disabled={disabled}
           autoComplete="off" spellCheck={false} onChange={e=>setDomain(e.target.value)}
           onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void add();}}} />
       </label>
-      <button type="button" className="lsl-primary" disabled={loading||busy||!supported||!domain.trim()} onClick={()=>void add()}>
+      <button type="button" className="lsl-primary" disabled={disabled||!domain.trim()} onClick={()=>void add()}>
         {busy?<RefreshCw size={15}/>:<Plus size={15}/>} {busy?"处理中…":"添加阻断"}
       </button>
-    </div>
+    </div>}
   </div>;
 }

@@ -29,7 +29,7 @@ export function Login({onLogin}:{onLogin:(s:Session)=>void}){
   return <main className="login">
     <aside className="splash"><Brand/><RouterArt/><div><h2>家里的网络，心里有数。</h2><p>看设备、管时间、设规则，一处就够。</p></div></aside>
     <section><form method="post" onSubmit={submit} autoComplete="on">
-      <Brand/><h1>登录控制台</h1><p>使用家庭网络的独立管理账号</p>
+      <Brand/><h1>登录控制台</h1>
       <label htmlFor="username">账号</label>
       <div className="input"><UserRound/><input id="username" type="text" autoCapitalize="none" autoCorrect="off" name="username" placeholder="请输入管理账号" autoComplete="username" required/></div>
       <label htmlFor="password">密码</label>

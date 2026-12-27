@@ -7,7 +7,9 @@
 .rw-row>*{min-width:0;overflow-wrap:anywhere}
 .rw-selector label{flex:1;min-width:min(300px,100%);display:grid;gap:5px}
 .rw-selector select,.rw-form :is(select,input:not([type=checkbox])),.rw-edit :is(select,input:not([type=checkbox])){padding:10px 12px;width:100%;min-width:0;max-width:100%;color:var(--ink);border-radius:15px;background:var(--panel);border:1px solid var(--border)}
-.lsq .rw-controls button{flex:1;min-height:46px;border-radius:99px}
+.lsq.rewards .rw-stack>button{min-height:46px;border-radius:99px}
+.rewards .rw-selector strong{font-size:16px;font-weight:650}
+.rewards .rw-entry:first-child{border-top:0;padding-top:0}
 .rw-balance{background:var(--reward-wash);color:var(--ink);padding:17px 22px 20px;border-radius:25px}
 .rw-award{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .rw-award>div{min-width:0}
@@ -35,9 +37,9 @@
 .rw-goal-info .rw-row b{color:var(--berry)}
 .rw-goal>p{padding-top:8px}
 .rw-goal .rw-goal-info progress{margin:3px 0}
-.rw-grid .panel{min-width:0}
-.rw-grid .panel p{margin:0}
-.rw-grid .panel details:first-of-type.rw-goal{border:0;padding:0}
+.rewards .panel{min-width:0}
+.rewards .panel p{margin:0}
+.rewards .panel details:first-of-type.rw-goal{border:0;padding:0}
 .rw-grid>.rw-stack{grid-template-columns:minmax(0,1fr)}
 .rewards progress::-webkit-progress-bar{background:var(--track,var(--surface))}
 .rewards progress::-webkit-progress-value{background:var(--fill,var(--good));border-radius:6px}
