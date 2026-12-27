@@ -226,7 +226,7 @@
   display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr)); gap:14px; align-items:start;
 }
 .lsq .compact-policy-grid .compact-policy { margin:0; padding:16px; min-width:0; border-radius:22px; }
-.lsq .compact-face { display:grid; gap:5px; min-width:0; touch-action:pan-y; -webkit-touch-callout:none; user-select:none; }
+.lsq .compact-face { display:grid; container-type:inline-size; gap:5px; min-width:0; touch-action:pan-y; -webkit-touch-callout:none; user-select:none; }
 .lsq .compact-card-head,.lsq .compact-actions,.lsq .compact-status,.lsq .compact-links {
   display:flex; align-items:center; gap:7px; min-width:0;
 }
@@ -296,7 +296,9 @@
 .compact-disclosure>summary + p { margin:7px 0; }
 @media (max-width:600px) {
   .lsq .compact-policy-grid { grid-template-columns:minmax(0,1fr); gap:10px; }
-  .lsq .compact-policy-grid .compact-policy { padding:13px; }
+  .lsq .compact-policy-grid .compact-policy { padding:11px 13px; }
+  .lsq .compact-face { gap:2px; }
+  .lsq .compact-time { gap:0; }
   .lsq .compact-device-icon { width:28px; height:28px; }
   .lsq .compact-card-head .compact-identity,.lsq .compact-more,.lsq button.compact-scope,.lsq .compact-links .compact-text { min-height:39px; }
   .lsq .compact-ring { width:57px; height:57px; }
@@ -304,13 +306,21 @@
 @media (max-width:345px) {
   .lsq .compact-device-icon { display:none; }
   .lsq .compact-card-head { gap:4px; }
-  .lsq .compact-status { flex-direction:row; align-items:center; flex-wrap:wrap; }
-  .lsq .compact-ring { width:46px; height:46px; padding:4px; }
 }
-@media(max-width:600px) {
-  .lsq .compact-policy-grid .compact-policy { padding:11px 13px; }
-  .lsq .compact-face { gap:2px; }
-  .lsq .compact-time { gap:0; }
+@container (max-width:366px) {
+  .lsq .compact-main .compact-status { max-width:104px; }
+  .lsq .compact-status button.lsq-state { max-width:100%; padding-inline:4px; gap:3px; text-align:center; }
+}
+@container (max-width:320px) {
+  .lsq .compact-main .compact-metrics { flex-basis:176px; min-width:0; gap:6px; }
+  .lsq .compact-main .compact-time { flex-basis:110px; }
+  .lsq .compact-ring { width:56px; height:56px; }
+  .lsq .compact-time strong { font-size:23px; }
+}
+@container (max-width:288px) {
+  .lsq .compact-main .compact-metrics { flex-basis:149px; }
+  .lsq .compact-main .compact-time { flex-basis:105px; }
+  .lsq .compact-ring { width:38px; height:38px; padding:3px; }
 }
 .lsq .focus-tabs { display:flex; gap:4px; padding:4px; background:var(--tint); border-radius:24px; }
 .lsq .focus-tabs button { flex:1; min-height:40px; padding:6px 10px; border-radius:22px; border:0; color:var(--muted); background:transparent; font-weight:650; }

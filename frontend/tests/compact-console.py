@@ -249,15 +249,22 @@ def verify_reward_search(page,origin):
     plan=copy.deepcopy(PLAN)
     plan["time_plans"]=True
     item=plan["policies"][2]
-    item["state"]["day"]=time.strftime("%Y-%m-%d",time.gmtime(NOW+8*3600))
+    item["state"].update(day=time.strftime("%Y-%m-%d",time.gmtime(NOW+8*3600)),estimated_today=0)
+    item["native"]["session"]=dict(mode="enforce")
     apps=[f"受管应用-{i}" for i in range(606)]+["腾讯视频","Bilibili"]
-    item["time_plan"]=dict(apps=apps,version="b"*64,cap_seconds=3600,bonus_seconds=0,
-        daily_seconds=10800,session_seconds=2100,restricted=False,boundary=0)
+    item["time_plan"]=dict(apps=apps,version="b"*64,cap_seconds=3600,bonus_seconds=900,
+        daily_seconds=11700,session_seconds=2100,restricted=False,boundary=0)
     mutations=[]
     mock(page,mutations,plan)
     page.goto(origin+"/#overview")
     expect(page.locator("nav a")).to_have_text(["今日","设备","奖励","管理"])
-    page.locator('[data-policy="native-0"] .compact-more').click()
+    card=page.locator('[data-policy="native-0"]')
+    expect(card.get_by_role("link",name="今日加时 +15 分钟")).to_be_visible()
+    reading=card.locator(".compact-metrics").bounding_box()
+    status=card.locator(".compact-status").bounding_box()
+    assert reading["x"]+reading["width"] <= status["x"], "Status and bonus wrapped below the usage reading"
+    assert_layout(page)
+    card.locator(".compact-more").click()
     page.get_by_role("link",name="时段与奖励").click()
     expect(page.get_by_role("combobox",name="设备与限制")).to_have_value("native-0")
     page.get_by_role("button",name="设置计划").click()
