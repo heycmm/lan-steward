@@ -4,7 +4,7 @@ import {dateTime,duration,message,post,request,type Device,type Notify} from './
 import {Modal,policyOrdinals,uniquePolicyIDs,type Item,type Snapshot} from './Quotas'
 import {deviceLink} from './DeviceTarget'
 import {Minutes,PlanEditor,TargetField,type PlanSection} from './PlanEditor'
-import {applies,award,beijing,checkAward,checkPlan,clock,dateOf,defaultPlan,describe,effectivePolicy,goal,id,isToday,rewardLink,targets,targetNames,timeSpan,todayWindows,type Grant,type Penalty,type PlanStatus,type Target,type TimePlan} from './timePlan'
+import {adjustments,applies,award,beijing,checkAward,checkPlan,clock,dailyLeft,dateOf,defaultPlan,describe,effectivePolicy,goal,id,isToday,rewardLink,sessionLeft,targets,targetNames,timeSpan,todayWindows,type Grant,type Penalty,type PlanStatus,type Target,type TimePlan} from './timePlan'
 import './rewards.css'
 
 type Selection=Item&{time_plan:PlanStatus}
@@ -58,7 +58,7 @@ function ActionDialog({choice,devices,now,close,verified,canWrite}:{choice:Choic
   const title=titles[action]
   const clean:TimePlan={...plan,rules:plan.rules.map(r=>({...r,title:r.title.trim()}))}
   const dirty=action==='save'&&comparable(clean)!==comparable(original)
-  const gross={...effectivePolicy(item),daily_seconds:t.daily_seconds+(t.penalty_seconds??0)}
+  const gross={...effectivePolicy(item),daily_seconds:p.daily_seconds+adjustments(item).daily}
   const issue=action==='save'?checkPlan(clean,item):action==='reward'?(!reason.trim()?'请填写加时原因。':checkAward(gross,seconds,left,target)):
     action!=='penalty'?'':!effective||left<60?'当天已无可扣分钟。':
       !Number.isInteger(seconds/60)||seconds<=0||seconds>left?'请输入 1 到 '+left/60+' 整分钟。':!reason.trim()?'请填写扣时原因。':''
@@ -122,6 +122,8 @@ function ActionDialog({choice,devices,now,close,verified,canWrite}:{choice:Choic
           <p>实际用时保留，达到上限会立即限制。{choice.grant.rule_id?'这条规则今天不会再发放。':''}</p>
         </>:<>
           <strong>{reason.trim()} · {targetNames[target]} +{seconds/60} 分钟</strong>
+          {target!=='session'&&<p>加后今日总额 {duration(gross.daily_seconds+seconds-(t.penalty_seconds??0))}</p>}
+          {target!=='daily'&&<p>加后本段总额 {duration(t.session_seconds+seconds)}</p>}
           <p>仅今天有效，不解除当前休息或时段限制。</p>
         </>}
       </div>:action==='save'?<PlanEditor initial={choice.section} draft={plan} item={item} now={now} change={change}/>:
@@ -202,26 +204,43 @@ function Goals({item,now}:{item:Selection;now:number}){
   </section>
 }
 
-function Balance({item}:{item:Selection}){
-  const {cap_seconds:cap,bonus_seconds:total,penalty_seconds:deducted,tomorrow_daily_seconds:tomorrow}=item.time_plan
-  const scheduled=tomorrow!==undefined&&tomorrow<item.policy.daily_seconds
-  const showDaily=total===0&&(!!deducted||scheduled)
-  const daily=item.time_plan.daily_seconds
+function BalanceSummary({item,now}:{item:Selection;now:number}){
+  const {daily_seconds,session_seconds,tomorrow_daily_seconds}=item.time_plan
+  const {daily,session,penalty,tomorrow}=adjustments(item)
+  const left=dailyLeft(item,now)
+  const segmentLeft=sessionLeft(item,now)
+  const limited=item.policy.daily_seconds>0
+  if(!limited&&!session_seconds)return null
+  return <div className="rw-totals">
+    <div className="rw-award">
+      <div>
+        <strong>{left!==null?'全天剩余':limited?'今日总额':'本段总额'}</strong>
+        <div className="rw-count"><b>{duration(left??(limited?daily_seconds:session_seconds))}</b></div>
+        {left!==null&&<span>今日总额 {duration(daily_seconds)}</span>}
+      </div>
+      <img src="/assets/kitten-star.svg" width="130" height="109" alt=""/>
+    </div>
+    {(daily>0||penalty>0)&&<div className="rw-row">
+      {daily>0&&<span>全天加时 +{daily/60} 分钟</span>}
+      {penalty>0&&<span>今日扣时 −{penalty/60} 分钟</span>}</div>}
+    {segmentLeft!==null&&(!limited||session>0)&&<span>本段剩余 {duration(segmentLeft)}</span>}
+    {(session>0||limited&&session_seconds>0)&&<div className="rw-row">{limited&&<span>本段总额 {duration(session_seconds)}</span>}
+      {session>0&&<span>本段加时 +{session/60} 分钟</span>}</div>}
+    {tomorrow>0&&tomorrow_daily_seconds!==undefined&&<div className="rw-row"><strong>明日扣时 −{tomorrow/60} 分钟</strong><span>明日总额 {duration(tomorrow_daily_seconds)}</span></div>}
+  </div>
+}
+
+function Balance({item,now}:{item:Selection;now:number}){
+  const {cap_seconds:cap,bonus_seconds:total}=item.time_plan
   const receipts=item.state.rewards?.entries?.filter(g=>g.day===item.state.day&&!g.revoked_at)??[]
   const automatic=receipts.filter(g=>g.rule_id).reduce((n,g)=>n+g.seconds,0)
   const manual=receipts.filter(g=>!g.rule_id).reduce((n,g)=>n+g.seconds,0)
   const valid=cap>0&&total>=0&&receipts.every(g=>Number.isSafeInteger(g.seconds)&&g.seconds>=0)&&automatic+manual===total
   const source=valid&&total>0&&!automatic?'今日手动加时':valid&&total>0&&!manual?'今日自动加时':'今日已奖励'
   return <section className="rw-balance rw-stack">
-    <div className="rw-award">
-      <div>
-        <strong>{showDaily?'今日总额':source}</strong>
-        <div className="rw-count">{showDaily&&daily%60?<b>{duration(daily)}</b>:<><b>{showDaily?daily/60:'+'+total/60}</b> 分钟</>}</div>
-        <span>{showDaily?(deducted?'今日扣时 −'+deducted/60+' 分钟':'今天不扣时'):'加时上限 '+cap/60+' 分钟'}</span>
-      </div>
-      <img src="/assets/kitten-star.svg" width="130" height="109" alt=""/>
-    </div>
-    {!valid?<small role="alert">奖励来源待核对，请刷新记录。</small>:!showDaily&&<>
+    <BalanceSummary item={item} now={now}/>
+    <div className="rw-row rw-budget"><strong>{source} +{total/60} 分钟</strong><span>加时上限 {cap/60} 分钟</span></div>
+    {!valid?<small role="alert">奖励来源待核对，请刷新记录。</small>:<>
     <div className="rw-chart" role="img" aria-label={'今日已发加时 '+total/60+' 分钟，每日上限 '+cap/60+' 分钟'}>
       {automatic>0&&<i className="rw-auto" style={{flexGrow:automatic}}/>}
       {manual>0&&<i className="rw-manual" style={{flexGrow:manual}}/>}
@@ -232,8 +251,6 @@ function Balance({item}:{item:Selection}){
       <span className="rw-manual"><AlarmClockPlus size={16} aria-hidden/>手动 {manual/60} 分钟</span>
     </div>}
     </>}
-    {!!deducted&&!showDaily&&<div className="rw-row"><strong>今日扣时 −{deducted/60} 分钟</strong><span>总额 {duration(item.time_plan.daily_seconds)}</span></div>}
-    {scheduled&&<div className="rw-row"><strong>明日扣时 −{(item.policy.daily_seconds-tomorrow)/60} 分钟</strong><span>总额 {duration(tomorrow)}</span></div>}
   </section>
 }
 const panels={goals:'进度',windows:'时段',entries:'记录'}
@@ -298,6 +315,7 @@ export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:
               {(Object.keys(panels) as Panel[]).map(name=><button key={name} aria-pressed={panel===name} onClick={()=>show(name)}>{panels[name]}</button>)}
             </div>
             {panel==='entries'?<section aria-label="奖惩记录" className="panel rw-stack">
+              {valid&&<BalanceSummary item={item} now={now}/>}
               {!entries.length&&<small>暂无记录</small>}
               {entries.slice(0,limit).map(g=>{
                 if(!('target' in g)){
@@ -321,7 +339,7 @@ export function Rewards({plan,devices,client,initialId,notify,stale,onReadback}:
               <button disabled={!ready} onClick={()=>open({action:'save',item,section:'windows'})}><Clock3 size={17}/>设置时段</button>
             </>:<div className={rules.length?"rw-grid":"rw-stack"}>
               <div className="rw-stack">
-                <Balance item={item}/>
+                <Balance item={item} now={now}/>
                 {!targets(item.policy).length?<small>请先设置每日或单次上限。</small>:
                   item.policy.enabled&&<div className="rw-actions">
                     {item.time_plan.cap_seconds-item.time_plan.bonus_seconds<60?<small>今日加时已用完</small>:

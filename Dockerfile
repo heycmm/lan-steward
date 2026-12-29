@@ -7,6 +7,7 @@ RUN apk add --no-cache gcc musl-dev
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY *.go ./
+COPY cmd/lan-status ./cmd/lan-status
 COPY internal ./internal
 COPY web ./web
 ENV CGO_ENABLED=1
@@ -14,6 +15,7 @@ RUN go test -count=1 ./... && go vet ./...
 ARG TARGETOS
 ARG TARGETARCH
 RUN GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -tags netgo,osusergo -trimpath -buildvcs=false -ldflags="-s -w" -o /out/lan-steward .
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o /out/lan-status ./cmd/lan-status
 RUN set -eu; mkdir -p /out/licenses; cp "$(go env GOROOT)/LICENSE" /out/licenses/go; \
     for name in github.com/miekg/dns golang.org/x/net golang.org/x/sync golang.org/x/sys; do \
       cp "$(go list -m -f '{{.Dir}}' "$name")/LICENSE" "/out/licenses/${name##*/}"; \
@@ -51,6 +53,7 @@ COPY --from=ndpi /ndpi-out/libndpi.so.5 /usr/lib/libndpi.so.5
 COPY --from=ndpi /ndpi/COPYING /usr/share/licenses/lan-steward/ndpi/LGPL-3.0
 COPY --from=ndpi /usr/share/automake-*/COPYING /usr/share/licenses/lan-steward/ndpi/
 COPY --from=build /out/lan-steward /usr/local/bin/lan-steward
+COPY --from=build /out/lan-status /usr/local/bin/lan-status
 COPY --from=build /out/licenses/ /usr/share/licenses/lan-steward/
 COPY LICENSE LICENSE-V2FLY /usr/share/licenses/lan-steward/
 COPY meter/COPYING meter/count.bpf.c meter/flow.h /usr/share/licenses/lan-steward/meter/

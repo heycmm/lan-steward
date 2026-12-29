@@ -3,6 +3,9 @@
 !go.mod
 !go.sum
 !/*.go
+!cmd/
+!cmd/lan-status/
+!cmd/lan-status/*.go
 !internal/
 !internal/**/*.go
 !internal/session/*.h

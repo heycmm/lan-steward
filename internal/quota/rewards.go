@@ -61,10 +61,42 @@ type Totals struct {
 }
 
 func Limits(p Policy, s State) Totals {
-	out := grossLimits(p, s)
-	out.Penalty = s.PenaltySeconds(s.Day)
-	out.Daily = max(0, out.Daily-out.Penalty)
-	return out
+	return grossLimits(p, s).afterPenalty(s.PenaltySeconds(s.Day))
+}
+
+func (t Totals) afterPenalty(seconds int64) Totals {
+	t.Penalty = seconds
+	t.Daily = max(0, t.Daily-seconds)
+	return t
+}
+
+// Balance separates the award budget already spent from the credits still
+// extending each limit. An absent remainder means no daily cap, never zero.
+type Balance struct {
+	Totals
+	DailyBonus      int64  `json:"daily_bonus_seconds"`
+	SessionBonus    int64  `json:"session_bonus_seconds"`
+	Remaining       *int64 `json:"daily_remaining_seconds,omitempty"`
+	Tomorrow        string `json:"tomorrow"`
+	TomorrowDaily   int64  `json:"tomorrow_daily_seconds"`
+	TomorrowPenalty int64  `json:"tomorrow_penalty_seconds"`
+}
+
+// BalanceAt uses the same ticked state as the usage and enforcement snapshot.
+func BalanceAt(p Policy, s State, now int64) Balance {
+	gross := grossLimits(p, s)
+	tomorrow := Tomorrow(now)
+	next := s.PenaltySeconds(tomorrow)
+	b := Balance{
+		Totals:     gross.afterPenalty(s.PenaltySeconds(s.Day)),
+		DailyBonus: gross.Daily - p.DailySeconds, SessionBonus: gross.Session - p.SessionSeconds,
+		Tomorrow: tomorrow, TomorrowDaily: max(0, p.DailySeconds-next), TomorrowPenalty: next,
+	}
+	if p.DailySeconds > 0 {
+		left := max(0, b.Daily-s.Used)
+		b.Remaining = &left
+	}
+	return b
 }
 
 func grossLimits(p Policy, s State) Totals {

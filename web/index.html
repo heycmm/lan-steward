@@ -178,7 +178,7 @@
       <label>每段时长（分钟）<input id="quota-session" type="number" min="0" max="1440" value="30" required></label>
       <label>段间休息（分钟）<input id="quota-rest" type="number" min="1" max="1440" value="15" required></label>
     </div>
-    <p id="quota-limits-note">每日总额或每段时长填 0 可关闭对应限制，至少保留一项。</p>
+    <p id="quota-limits-note">这里设置基础时长，不含奖惩。填 0 可关闭对应限制，至少保留一项。</p>
     <div class="quota-inputs">
       <label>分段计时方式<select id="quota-clock"><option value="elapsed">首次命中后固定倒计时</option><option value="traffic">只累计活跃时间</option></select></label>
       <label>流量阈值（字节/秒）<input id="quota-threshold" type="number" min="0" max="1000000000" value="1024" required></label>

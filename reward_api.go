@@ -12,14 +12,12 @@ import (
 )
 
 type timePlanView struct {
-	quota.Totals
-	Version       string   `json:"version"`
-	Apps          []string `json:"apps"`
-	Cap           int64    `json:"cap_seconds"`
-	Tomorrow      string   `json:"tomorrow"`
-	TomorrowDaily int64    `json:"tomorrow_daily_seconds"`
-	Restricted    bool     `json:"restricted"`
-	Boundary      int64    `json:"boundary"`
+	quota.Balance
+	Version    string   `json:"version"`
+	Apps       []string `json:"apps"`
+	Cap        int64    `json:"cap_seconds"`
+	Restricted bool     `json:"restricted"`
+	Boundary   int64    `json:"boundary"`
 }
 
 // Pin edits to the policy, the enrolled apps and the adjustment history.
@@ -83,11 +81,9 @@ func rewardApps(p quota.Policy, n *nativeTimer, idx *index) []string {
 func planView(a allowance, n *nativeTimer, idx *index, now int64) *timePlanView {
 	p := a.Policy
 	restricted, boundary := quota.Schedule(p, now)
-	tomorrow := quota.Tomorrow(now)
 	return &timePlanView{
-		Totals: quota.Limits(p, a.State), Version: planVersion(a, n), Apps: rewardApps(p, n, idx),
+		Balance: quota.BalanceAt(p, a.State, now), Version: planVersion(a, n), Apps: rewardApps(p, n, idx),
 		Cap: quota.BonusCap(p), Restricted: restricted, Boundary: boundary,
-		Tomorrow: tomorrow, TomorrowDaily: max(0, p.DailySeconds-a.State.PenaltySeconds(tomorrow)),
 	}
 }
 
