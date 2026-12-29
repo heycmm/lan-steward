@@ -767,8 +767,8 @@ byId("updates").onclick=()=>{
   else execute(openUpdates);
 };
 /** @typedef {{id:string,clients:string[],apps:string[],daily_seconds:number,session_seconds:number,rest_seconds:number,clock:"elapsed"|"traffic",threshold_bps:number,enabled:boolean,video_app?:string,video_gap_seconds?:number}} QuotaPolicy */
-/** @typedef {{rule_id:number,confirmed:boolean,trial?:{charged_seconds:number,estimated_seconds:number,missing_seconds:number},protocols:string[],groups:string[],group_details?:{name:string,members:string[]}[]}} NativeScope */
-/** @typedef {{time_plan?:{daily_seconds:number,session_seconds:number,bonus_seconds:number,penalty_seconds?:number,tomorrow_daily_seconds?:number},policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:NativeScope,conflict:boolean}} Quota */
+/** @typedef {{rule_id:number,ready:boolean,confirmed:boolean,trial?:{charged_seconds:number,estimated_seconds:number,missing_seconds:number},protocols:string[],groups:string[],group_details?:{name:string,members:string[]}[]}} NativeScope */
+/** @typedef {{time_plan?:{daily_seconds:number,session_seconds:number,bonus_seconds:number,daily_bonus_seconds?:number,session_bonus_seconds?:number,daily_remaining_seconds?:number,penalty_seconds?:number,tomorrow_daily_seconds?:number},policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:NativeScope,conflict:boolean}} Quota */
 /** @typedef {{mode:"gateway"|"preview",meter:"ebpf"|"packet"|"off",observe_only?:boolean,standby?:boolean,inspection?:{enabled:boolean,ready:boolean,identified:number,tracked:number},server_time:number,healthy:boolean,last_sample:number,error:string,clients:string[],apps:string[],policies:Quota[]}} QuotaPlan */
 /** @type {QuotaPlan} */
 let quotaPlan;
@@ -791,6 +791,7 @@ function meterNote() {
   if (quotaPlan.standby) return "网关待命。配置受管设备并开启流量采集后，即可新增观察。";
   if (quotaPlan.observe_only) return "仅观察已识别连接的活跃流量，不限时、不阻断。";
   if (quotaPlan.mode==="preview") return "预览模式 · 只在内存中模拟设置与休息，不计真实流量，不执行网络限制。重启后清除。";
+  if (quotaPlan.meter==="off" && quotaPlan.policies.some(item=>item.native)) return quotaPlan.healthy?"爱快采样正常。":"爱快采样待核对。";
   if (quotaPlan.meter==="off") return "网关尚未开启流量采样，请在 gateway 模式开启采样后核对执行状态。";
   return "流量达到阈值时累计每日用时。固定倒计时开始后，即使停止使用也会继续。";
 }
@@ -833,20 +834,22 @@ function tickQuota(card,item) {
   else if (reason==="daily") status="已达每日上限";
   else if (reason==="rest") status=s.rest_until>now ? "休息中 · "+duration(s.rest_until-now) : s.rest_until ? "等待更新" : "等待开始休息";
   else if (preview) status="模拟启用";
-  else if (quotaPlan.meter==="off") status="采样已关闭";
+  else if (item.native && (!item.native.ready || !item.native.confirmed)) status="爱快待核对";
+  else if (quotaPlan.meter==="off" && !item.native) status="采样已关闭";
   else if (!quotaPlan.healthy) status="采样异常";
   else if (quotaPlan.observe_only) status="观察中";
   else if (counting) status=left ? "倒计时中" : "等待更新";
   else if (p.clock==="elapsed" && p.session_seconds) status="等待首次命中";
   if (p.enabled && reason) detail=restrictionSummary(item);
   field("execution").textContent=quotaPlan.observe_only?"仅统计网络活跃时间":detail;
-  if (item.time_plan?.bonus_seconds) field("execution").textContent+=" · 今日加时 "+item.time_plan.bonus_seconds/60+" 分钟";
+  if (item.time_plan?.daily_bonus_seconds) field("execution").textContent+=" · 全天加时 +"+item.time_plan.daily_bonus_seconds/60+" 分钟";
+  if (item.time_plan?.session_bonus_seconds) field("execution").textContent+=" · 本段加时 +"+item.time_plan.session_bonus_seconds/60+" 分钟";
   if (item.time_plan?.penalty_seconds) field("execution").textContent+=" · 今日扣时 "+item.time_plan.penalty_seconds/60+" 分钟";
   const tomorrow=item.time_plan?.tomorrow_daily_seconds;
   if (tomorrow!==undefined && tomorrow<item.policy.daily_seconds) field("execution").textContent+=" · 明日总额 "+duration(tomorrow);
   field("execution").classList.toggle("warning",!!reason && !preview && !confirmed);
   field("status").textContent=status;
-  field("status").classList.toggle("live",p.enabled && !reason && !preview && quotaPlan.healthy && quotaPlan.meter!=="off");
+  field("status").classList.toggle("live",p.enabled && !reason && !preview && quotaPlan.healthy && (quotaPlan.meter!=="off"||!!(item.native?.ready&&item.native.confirmed)));
   field("status").classList.toggle("warning",!!reason);
 }
 
@@ -881,11 +884,12 @@ function quotaCard(item) {
     action("delete").hidden=true;
     action("edit").textContent="编辑时长";
   }
-  field("daily").textContent=duration(s.used)+(item.policy.daily_seconds ? " / "+duration(p.daily_seconds) : " · 未设每日上限");
+  const remaining=item.time_plan?.daily_remaining_seconds??Math.max(0,p.daily_seconds-s.used);
+  field("daily").textContent=duration(s.used)+(item.policy.daily_seconds ? " / "+duration(p.daily_seconds)+(p.enabled&&!item.conflict?" · 全天剩余 "+duration(remaining):"") : " · 未设每日上限");
   const [day,session]=card.querySelectorAll("progress");
-  day.hidden=!p.daily_seconds;
+  day.hidden=!item.policy.daily_seconds;
   day.max=p.daily_seconds||1;
-  day.value=s.used;
+  day.value=p.daily_seconds?Math.min(s.used,p.daily_seconds):1;
   session.closest("section").hidden=!p.session_seconds;
   session.max=p.session_seconds||1;
   const clock=p.session_seconds ? (p.clock==="elapsed" ? "首次达标后固定倒计时" : "按活跃时间累计") : "";

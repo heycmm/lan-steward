@@ -174,6 +174,9 @@ func TestRewardEditsAndRestart(t *testing.T) {
 	if given.TimePlan.Bonus != 900 || given.TimePlan.Daily != 4600 || given.TimePlan.Session != 1500 {
 		t.Fatal("manual award did not respect target")
 	}
+	if b := given.TimePlan; b.DailyBonus != 900 || b.SessionBonus != 600 || b.Remaining == nil || *b.Remaining != 4596 {
+		t.Fatal("combined and daily credits must not be counted twice")
+	}
 	cancel := map[string]any{"id": p.ID, "if_match": given.TimePlan.Version, "day": given.State.Day, "grant_id": given.State.Rewards.Entries[0].ID}
 	revoked := request("revoke", cancel, 200)
 	request("revoke", cancel, 409)
@@ -201,6 +204,9 @@ func TestRewardEditsAndRestart(t *testing.T) {
 	request("penalty", deduct, 409)
 	deduct["seconds"] = 600
 	lower := request("penalty", deduct, 200)
+	if b := lower.TimePlan; b.DailyBonus != 300 || b.SessionBonus != 0 || b.Remaining == nil || *b.Remaining != 3396 || b.TomorrowPenalty != 600 {
+		t.Fatal("revoked or scheduled adjustment changed the current balance")
+	}
 	if lower.TimePlan.Daily != 3400 || lower.TimePlan.Penalty != 600 || lower.TimePlan.Bonus != 300 || lower.State.Used != 4 || lower.TimePlan.Session != 900 {
 		t.Fatal("deduction changed a reward, session or metered time", lower.TimePlan)
 	}
@@ -248,6 +254,12 @@ func TestPenaltyAcrossMidnightAndEnforcement(t *testing.T) {
 		t.Fatal("changed a session-only policy")
 	}
 	lower, err := quota.Deduct(p, s, at, d)
+	if b := quota.BalanceAt(p, lower, at); b.Remaining == nil || *b.Remaining != 0 || b.Daily != 60 || lower.Used != 180 {
+		t.Fatal("deduction below time used must leave zero, preserving measured usage")
+	}
+	if b := quota.BalanceAt(unbounded, s, at); b.Remaining != nil {
+		t.Fatal("unlimited daily quota must have no daily remainder")
+	}
 	if err != nil || quota.Reason(p, lower, at) != "daily" || lower.Used != s.Used || lower.SessionUsed != s.SessionUsed {
 		t.Fatal("exhausted daily limit not enforced", lower, err)
 	}

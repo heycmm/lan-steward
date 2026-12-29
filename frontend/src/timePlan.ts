@@ -19,6 +19,7 @@ export interface PlanStatus {
   apps?:string[]; version:string; cap_seconds:number; daily_seconds:number; session_seconds:number
   bonus_seconds:number; restricted:boolean; boundary:number
   penalty_seconds?:number; tomorrow?:string; tomorrow_daily_seconds?:number
+  daily_remaining_seconds?:number; daily_bonus_seconds?:number; session_bonus_seconds?:number; tomorrow_penalty_seconds?:number
 }
 export const targetNames={daily:'今日总额',session:'本段时长',both:'今日与本段'}
 export const week=['一','二','三','四','五','六','日']
@@ -41,6 +42,25 @@ export function isToday(item:Item,now:number):boolean{
 export function todaySeconds(item:Item,now:number):number|null{
   const seconds=item.state.used
   return !item.conflict&&isToday(item,now)&&Number.isSafeInteger(seconds)&&seconds>=0&&seconds<=86400?seconds:null
+}
+// A zero adjusted limit is exhausted. Only the configured policy can be unlimited.
+export function dailyLeft(item:Item,now:number):number|null{
+  const used=todaySeconds(item,now)
+  const limit=effectivePolicy(item).daily_seconds
+  if(used===null||!item.policy.enabled||!item.policy.daily_seconds||!Number.isSafeInteger(limit)||limit<0)return null
+  const left=Math.max(0,limit-used)
+  const reported=item.time_plan?.daily_remaining_seconds
+  return reported===undefined||reported===left?left:null
+}
+// Older gateways include spent session grants in bonus_seconds. Derive the
+// active amounts from their limits, not the daily award budget.
+export function adjustments(item:Item){
+  const t=item.time_plan,p=item.policy
+  const penalty=t?.penalty_seconds??0
+  const daily=t?.daily_bonus_seconds??(t?.daily_seconds?Math.max(0,t.daily_seconds+penalty-p.daily_seconds):0)
+  const session=t?.session_bonus_seconds??Math.max(0,(t?.session_seconds??0)-p.session_seconds)
+  const tomorrow=t?.tomorrow_penalty_seconds??Math.max(0,p.daily_seconds-(t?.tomorrow_daily_seconds??p.daily_seconds))
+  return {daily,session,penalty,tomorrow}
 }
 // Keep previews out of persisted totals, reward eligibility and quota edits.
 export function projectedSeconds(item:Item,plan:Snapshot,now:number):number{

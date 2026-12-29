@@ -127,6 +127,7 @@ def run(args):
                 verify_compact(page,origin,card,width,mutations,errors,args.screenshots)
                 verify_reward_search(context.new_page(),origin)
                 verify_penalty(context.new_page(),origin,width,args.screenshots)
+                verify_balances(context.new_page(),origin,width,args.screenshots)
                 verify_rule_actions(context.new_page(),origin,width,args.screenshots)
                 verify_maintenance(context.new_page(),origin,width,args.screenshots)
             context.close()
@@ -418,6 +419,41 @@ def verify_penalty(page, origin, width, screenshots):
     assert_layout(page)
     assert not mutations, mutations
     print(f"{width}: zero allowance, reward, scheduled deduction amount, cancel and history PASS")
+
+def verify_balances(page,origin,width,screenshots):
+    plan=copy.deepcopy(PLAN)
+    plan["time_plans"]=True
+    item=plan["policies"][2]
+    day=item["state"]["day"]
+    tomorrow=time.strftime("%Y-%m-%d",time.gmtime(NOW+32*3600))
+    grant=dict(day=day,at=NOW-5,title="已完成",seconds=600)
+    item["state"].update(used=1200,rewards=dict(entries=[
+        dict(grant,id="one",target="session"),dict(grant,id="two",target="both"),
+        dict(grant,id="past",target="session",session_ended_at=NOW-3)]))
+    item["time_plan"]=dict(version="e"*64,apps=APPS,cap_seconds=3600,bonus_seconds=1800,
+        daily_seconds=10200,daily_remaining_seconds=9000,daily_bonus_seconds=600,penalty_seconds=1200,
+        session_seconds=3300,session_bonus_seconds=1200,tomorrow=tomorrow,tomorrow_daily_seconds=9000,
+        tomorrow_penalty_seconds=1800,restricted=False,boundary=0)
+    mutations=[]
+    mock(page,mutations,plan)
+    page.goto(origin+"/#overview")
+    card=page.locator('[data-policy="native-0"]')
+    expect(card).to_contain_text("全天剩余 02:30:00")
+    expect(card).to_contain_text("今日总额 02:50:00")
+    card.locator(".compact-metrics").click()
+    expect(card.locator('.lsq-bars')).to_contain_text('00:45:00')
+    expect(card.locator('.lsq-bars')).to_contain_text('共 00:55:00')
+    card.locator(".compact-earned").click()
+    for tab in ["进度","记录"]:
+        page.get_by_role("button",name=tab,exact=True).click()
+        summary=page.locator(".rw-totals")
+        for value in ["全天剩余","02:30:00","今日总额 02:50:00","全天加时 +10 分钟","今日扣时 −20 分钟",
+                      "本段剩余 00:45:00","本段总额 00:55:00","本段加时 +20 分钟","明日扣时 −30 分钟","明日总额 02:30:00"]:
+            expect(summary).to_contain_text(value)
+        assert_layout(page)
+        if screenshots:page.screenshot(path=pathlib.Path(screenshots)/f"balances-{width}-{tab}.png")
+    assert not mutations,mutations
+    print(f"{width}: combined, expired, session-only, today's and scheduled deductions PASS")
 
 def verify_reward_search(page,origin):
     plan=copy.deepcopy(PLAN)

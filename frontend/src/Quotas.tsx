@@ -5,7 +5,7 @@ import { RulePicker, type RuleEntry, type RuleGroup } from "./RulePicker";
 import { RuleEditor } from "./RuleEditor";
 import {DeviceTarget,deviceLink} from "./DeviceTarget";
 import {UsageComparison, type State} from "./Overview";
-import {effectivePolicy, isToday, projectedSeconds, rewardLink, sessionLeft, todaySeconds, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
+import {adjustments, dailyLeft, effectivePolicy, isToday, projectedSeconds, rewardLink, sessionLeft, todaySeconds, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
 import { LiveTraffic, type TrafficMinute } from "./LiveTraffic";
 import "./quotas.css";
 
@@ -420,7 +420,7 @@ function Limits({policy:p,change,plan,native}:{policy:Policy;native?:NativeRule;
         </div>
       </div>;
     })}</div>
-    <p>每日总额或每段时长填 0 可关闭该项。</p>
+    <p>这里设置基础时长，不含奖惩。填 0 可关闭对应限制。</p>
     <details className="compact-disclosure lsq-timing">
       <summary>计时方式与阈值<ChevronDown size={16}/></summary>
     {enforce?<p>按会话估算扣时，分段方式已锁定。</p>:native&&p.video_app&&<p>计时模式 · 按流量累计活跃时间</p>}
@@ -605,11 +605,13 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
   const left=observe?null:sessionLeft(item,now);
   const remaining=left===null||p.clock==="elapsed"?left:Math.max(0,left-extra);
   const totalUsed=recorded===null?null:recorded+extra;
-  const limit=!observe&&p.enabled&&p.daily_seconds>0&&totalUsed!==null?p.daily_seconds:0;
-  const dailyRemaining=!observe&&p.enabled&&item.policy.daily_seconds>0&&totalUsed!==null?Math.max(0,limit-totalUsed):null;
-  const penalty=item.time_plan?.penalty_seconds??0;
-  const bonus=item.time_plan?.bonus_seconds??0;
-  const adjustments=[bonus?"+"+bonus/60:"",penalty?"−"+penalty/60:""].filter(Boolean).join(" / ");
+  const settled=observe?null:dailyLeft(item,now);
+  const dailyRemaining=settled===null?null:Math.max(0,settled-extra);
+  const limit=settled===null?0:p.daily_seconds;
+  const {daily,session,penalty,tomorrow}=adjustments(item);
+  const changes=[daily?"全天 +"+daily/60:"",session?"本段 +"+session/60:"",penalty?"扣时 −"+penalty/60:""].filter(Boolean);
+  const adjustment=changes.length>1?"奖惩明细":changes[0]?changes[0]+" 分钟":tomorrow?"明日扣时":item.time_plan?.bonus_seconds?"奖励记录":"";
+  const adjustedTotal=dailyRemaining!==null&&(daily||penalty)?"今日总额 "+elapsed(limit):"";
   const stale=reason==="rest" && s.rest_until>0 && s.rest_until<=now;
   const applied=!!reason && !preview && !conflict && confirmed && !stale;
   const native=item.native;
@@ -634,7 +636,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
   const suppress=useRef(0);
   const title=first?.name||p.clients[0]||"未知设备";
   const label=scopeLabel(p.apps,native);
-  const progress=limit&&totalUsed!==null?Math.min(100,totalUsed/limit*100):0;
+  const progress=limit&&totalUsed!==null?Math.min(100,totalUsed/limit*100):100;
   const reading=totalUsed===null?"待核对":elapsed(totalUsed);
   const balance=dailyRemaining!==null?"全天剩余 "+elapsed(dailyRemaining):remaining!==null?"本段剩余 "+elapsed(remaining):"";
   const metric=(observe?"今日网络活跃":"今日已用")+(extra>0?" · 预计":"");
@@ -697,19 +699,19 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
         </div>
       </header>
       <div className="compact-main">
-        <button type="button" className="compact-metrics" aria-label={expanded?"收起详情 · "+title:title+" · 查看计时详情，"+metric+" "+reading+" "+balance} onClick={details} aria-expanded={expanded}>
-          {limit>0&&<span className="compact-ring" style={{"--used":progress+"%"} as import("react").CSSProperties} aria-hidden><b><Timer size={23}/></b></span>}
+        <button type="button" className="compact-metrics" aria-label={expanded?"收起详情 · "+title:title+" · 查看计时详情，"+metric+" "+reading+" "+balance+" "+adjustedTotal} onClick={details} aria-expanded={expanded}>
+          {dailyRemaining!==null&&<span className="compact-ring" style={{"--used":progress+"%"} as import("react").CSSProperties} aria-hidden><b><Timer size={23}/></b></span>}
           <span className="compact-time"><small>{metric} <ChevronDown aria-hidden size={14}/></small><strong>{reading}</strong>
-            {balance&&<small>{balance}</small>}</span>
+            {balance&&<small>{balance}</small>}{adjustedTotal&&<small>{adjustedTotal}</small>}</span>
         </button>
         <div className="compact-status">
           <span className={classState}>{status}</span>
           {totalUsed!==null&&!extra&&!!s.estimated_today&&<small>含估算</small>}
           {plan.time_plans&&!observe&&!conflict&&totalUsed!==null&&item.time_plan&&
-            (!!adjustments||!!p.plan?.rules?.length||!!p.plan?.windows?.length||item.time_plan.restricted)&&
+            (!!adjustment||!!p.plan?.rules?.length||!!p.plan?.windows?.length||item.time_plan.restricted)&&
             <a className="compact-text compact-earned" href={rewardLink(item)}
-               aria-label={penalty?"今日扣时 "+penalty/60+" 分钟"+(bonus?"，加时 "+bonus/60+" 分钟":""):bonus?"今日加时 +"+bonus/60+" 分钟":undefined}>
-              <Gift size={15} aria-hidden/>{adjustments?adjustments+" 分钟":item.time_plan.restricted?"时段禁用":p.plan?.rules?.length?"奖励进度":"使用时段"}
+               aria-label={changes.length>1?changes.join(" 分钟，")+" 分钟":penalty?"今日扣时 "+penalty/60+" 分钟":daily?"今日加时 +"+daily/60+" 分钟":undefined}>
+              <Gift size={15} aria-hidden/>{adjustment||(item.time_plan.restricted?"时段禁用":p.plan?.rules?.length?"奖励进度":"使用时段")}
             </a>}
         </div>
       </div>
@@ -732,7 +734,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
         {remaining!==null&&<div><small>本段剩余</small><b>{elapsed(remaining)}</b><progress aria-label="本段已用时长" value={p.session_seconds-remaining} max={p.session_seconds}/><small>共 {elapsed(p.session_seconds)}</small>
           {!!s.estimated_session&&<small className="lsq-estimate">本段含估算 {elapsed(s.estimated_session)}</small>}</div>}
         {totalUsed!==null&&<div><small>{dailyRemaining!==null?"今日剩余":metric}</small><b>{dailyRemaining!==null?elapsed(dailyRemaining):reading}</b>
-          {limit>0&&<progress aria-label="今日活跃用时" value={totalUsed} max={limit}/>}
+          {dailyRemaining!==null&&<><progress aria-label="今日活跃用时" value={limit?Math.min(totalUsed,limit):1} max={limit||1}/><small>共 {elapsed(limit)}</small></>}
           {!!s.estimated_today&&<small className="lsq-estimate">今日含估算 {elapsed(s.estimated_today)}</small>}</div>}
       </div>
       {info && <p className={applied?"":"lsq-warning"}>{info}</p>}
