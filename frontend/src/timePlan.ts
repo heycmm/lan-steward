@@ -7,14 +7,18 @@ export interface Rule {
   threshold_seconds:number; seconds:number; target:Target
 }
 export interface TimePlan { mode:'allow'|'block'; windows:Period[]; cap_seconds:number; rules:Rule[] }
-export interface Grant {
-  id:string; day:string; at:number; title:string; app?:string; rule_id?:string
-  target:Target; seconds:number; revoked_at?:number; session_ended_at?:number
+interface Adjustment {
+  id:string; day:string; at:number; title:string; seconds:number; revoked_at?:number
 }
-export interface Ledger { entries?:Grant[]; progress?:{rule_id:string;seconds:number;reason?:string}[] }
+export type Penalty=Adjustment
+export interface Grant extends Adjustment {
+  app?:string; rule_id?:string; target:Target; session_ended_at?:number
+}
+export interface Ledger { entries?:Grant[]; penalties?:Penalty[]; progress?:{rule_id:string;seconds:number;reason?:string}[] }
 export interface PlanStatus {
   apps?:string[]; version:string; cap_seconds:number; daily_seconds:number; session_seconds:number
   bonus_seconds:number; restricted:boolean; boundary:number
+  penalty_seconds?:number; tomorrow?:string; tomorrow_daily_seconds?:number
 }
 export const targetNames={daily:'今日总额',session:'本段时长',both:'今日与本段'}
 export const week=['一','二','三','四','五','六','日']
@@ -51,7 +55,7 @@ export function projectedSeconds(item:Item,plan:Snapshot,now:number):number{
   const limits=effectivePolicy(item)
   if(p.clock==='traffic'&&limits.session_seconds&&(!Number.isSafeInteger(s.session_used)||s.session_used<0))return 0
   return Math.max(0,Math.min(Math.min(now,clock.until)-clock.from,
-    (limits.daily_seconds||86400)-s.used,
+    (p.daily_seconds?limits.daily_seconds:86400)-s.used,
     p.clock==='traffic'&&limits.session_seconds?limits.session_seconds-s.session_used:86400))
 }
 export function sessionLeft(item:Item,now:number):number|null{

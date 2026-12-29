@@ -34,6 +34,7 @@ type Progress struct {
 // credit, a revocation or progress via a shared backing array.
 type Ledger struct {
 	Entries   []Grant    `json:"entries"`
+	Penalties []Penalty  `json:"penalties,omitempty"`
 	Progress  []Progress `json:"progress"`
 	LastEvent int64      `json:"last_event"`
 }
@@ -49,16 +50,24 @@ func (s State) ledgerCopy() Ledger {
 	if s.Rewards == nil {
 		return Ledger{}
 	}
-	return Ledger{Entries: slices.Clone(s.Rewards.Entries), Progress: slices.Clone(s.Rewards.Progress), LastEvent: s.Rewards.LastEvent}
+	return Ledger{Entries: slices.Clone(s.Rewards.Entries), Penalties: slices.Clone(s.Rewards.Penalties), Progress: slices.Clone(s.Rewards.Progress), LastEvent: s.Rewards.LastEvent}
 }
 
 type Totals struct {
 	Daily   int64 `json:"daily_seconds"`
 	Session int64 `json:"session_seconds"`
 	Bonus   int64 `json:"bonus_seconds"`
+	Penalty int64 `json:"penalty_seconds"`
 }
 
 func Limits(p Policy, s State) Totals {
+	out := grossLimits(p, s)
+	out.Penalty = s.PenaltySeconds(s.Day)
+	out.Daily = max(0, out.Daily-out.Penalty)
+	return out
+}
+
+func grossLimits(p Policy, s State) Totals {
 	out := Totals{Daily: p.DailySeconds, Session: p.SessionSeconds}
 	for _, g := range s.entries() {
 		if g.Day != s.Day || g.Revoked != 0 {
@@ -155,7 +164,7 @@ func checkGrant(p Policy, s State, now int64, g Grant) error {
 	if count >= maxGrantsPerDay {
 		return errors.New("本配额今日已达到 32 笔奖励记录上限")
 	}
-	t := Limits(p, s)
+	t := grossLimits(p, s)
 	if t.Bonus+g.Seconds > BonusCap(p) {
 		return errors.New("今日加时余额不足，未发放奖励")
 	}

@@ -16,7 +16,7 @@ import {DomainBlocks} from './DomainBlocks'
 const allLinks=[
   {id:'overview',name:'今日',icon:LayoutDashboard},
   {id:'devices',name:'设备',icon:MonitorSmartphone},
-  {id:'rewards',name:'奖励',icon:Gift},
+  {id:'rewards',name:'奖惩',icon:Gift},
   {id:'manage',name:'管理',icon:Settings2},
 ]
 function readRoute(){

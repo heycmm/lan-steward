@@ -92,12 +92,12 @@ func (v usageView) displayClock(now, hit int64) *projection {
 	if !sameBeijingDay(from, now) || from > s.LastSample || now-from >= window {
 		return nil
 	}
-	until := min(from+window, now+displayHorizon, ((now+28800)/86400+1)*86400-28800)
+	until := min(from+window, now+displayHorizon, quota.NextMidnight(now))
 	if v.TimePlan != nil && v.TimePlan.Boundary > 0 {
 		until = min(until, v.TimePlan.Boundary)
 	}
 	limits := quota.Limits(p, s)
-	if limits.Daily > 0 {
+	if p.DailySeconds > 0 {
 		until = min(until, from+limits.Daily-s.Used)
 	}
 	if p.Clock == quota.ClockTraffic && limits.Session > 0 {
