@@ -768,7 +768,7 @@ byId("updates").onclick=()=>{
 };
 /** @typedef {{id:string,clients:string[],apps:string[],daily_seconds:number,session_seconds:number,rest_seconds:number,clock:"elapsed"|"traffic",threshold_bps:number,enabled:boolean,video_app?:string,video_gap_seconds?:number}} QuotaPolicy */
 /** @typedef {{rule_id:number,confirmed:boolean,trial?:{charged_seconds:number,estimated_seconds:number,missing_seconds:number},protocols:string[],groups:string[],group_details?:{name:string,members:string[]}[]}} NativeScope */
-/** @typedef {{time_plan?:{daily_seconds:number,session_seconds:number,bonus_seconds:number},policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:NativeScope,conflict:boolean}} Quota */
+/** @typedef {{time_plan?:{daily_seconds:number,session_seconds:number,bonus_seconds:number,penalty_seconds?:number,tomorrow_daily_seconds?:number},policy:QuotaPolicy,state:{used:number,session_used:number,deadline:number,rest_until:number,gaps:number,last_sample:number,gap?:boolean,pending?:boolean,frozen?:boolean},reason:""|"rest"|"daily",confirmed:boolean,flows:number,app_connections?:Record<string,number>,native?:NativeScope,conflict:boolean}} Quota */
 /** @typedef {{mode:"gateway"|"preview",meter:"ebpf"|"packet"|"off",observe_only?:boolean,standby?:boolean,inspection?:{enabled:boolean,ready:boolean,identified:number,tracked:number},server_time:number,healthy:boolean,last_sample:number,error:string,clients:string[],apps:string[],policies:Quota[]}} QuotaPlan */
 /** @type {QuotaPlan} */
 let quotaPlan;
@@ -827,7 +827,7 @@ function tickQuota(card,item) {
   card.querySelectorAll("progress")[1].value=used;
   const preview=quotaPlan.mode==="preview";
   let status="已启用";
-  let detail=p.session_seconds ? "每段 "+p.session_seconds/60+" 分钟，休息 "+p.rest_seconds/60+" 分钟" : p.daily_seconds ? "仅限制每日总额" : "仅按时段控制";
+  let detail=p.session_seconds ? "每段 "+p.session_seconds/60+" 分钟，休息 "+p.rest_seconds/60+" 分钟" : item.policy.daily_seconds ? "仅限制每日总额" : "仅按时段控制";
   if (!p.enabled) status=s.frozen?"倒计时已冻结":"已停用";
   else if (reason==="schedule") status="当前时段禁用";
   else if (reason==="daily") status="已达每日上限";
@@ -841,6 +841,9 @@ function tickQuota(card,item) {
   if (p.enabled && reason) detail=restrictionSummary(item);
   field("execution").textContent=quotaPlan.observe_only?"仅统计网络活跃时间":detail;
   if (item.time_plan?.bonus_seconds) field("execution").textContent+=" · 今日加时 "+item.time_plan.bonus_seconds/60+" 分钟";
+  if (item.time_plan?.penalty_seconds) field("execution").textContent+=" · 今日扣时 "+item.time_plan.penalty_seconds/60+" 分钟";
+  const tomorrow=item.time_plan?.tomorrow_daily_seconds;
+  if (tomorrow!==undefined && tomorrow<item.policy.daily_seconds) field("execution").textContent+=" · 明日总额 "+duration(tomorrow);
   field("execution").classList.toggle("warning",!!reason && !preview && !confirmed);
   field("status").textContent=status;
   field("status").classList.toggle("live",p.enabled && !reason && !preview && quotaPlan.healthy && quotaPlan.meter!=="off");
@@ -878,7 +881,7 @@ function quotaCard(item) {
     action("delete").hidden=true;
     action("edit").textContent="编辑时长";
   }
-  field("daily").textContent=duration(s.used)+(p.daily_seconds ? " / "+duration(p.daily_seconds) : " · 未设每日上限");
+  field("daily").textContent=duration(s.used)+(item.policy.daily_seconds ? " / "+duration(p.daily_seconds) : " · 未设每日上限");
   const [day,session]=card.querySelectorAll("progress");
   day.hidden=!p.daily_seconds;
   day.max=p.daily_seconds||1;
@@ -1115,7 +1118,7 @@ function confirmQuota(action,item) {
   byId("impact").textContent=policy.clients.join(" · ");
   byId("affected").replaceChildren(...quotaScope(item).map(name=>label("span",name)));
   byId("policy-note").hidden=false;
-  byId("policy-note").textContent=(resume?"保留今日已用时长和其他限制，下一段从匹配流量达标时开始。":rest?"所选应用将提前休息 "+policy.rest_seconds/60+" 分钟，保留今日已用时长。":"将移除此配额和对应计时记录，其他拦截策略保留。")+(quotaPlan.mode==="preview"?" 此次操作仅在内存中演示。":"");
+  byId("policy-note").textContent=(resume?"保留今日已用时长和其他限制，下一段从匹配流量达标时开始。":rest?"所选应用将提前休息 "+policy.rest_seconds/60+" 分钟，最晚到北京时间零点。保留今日已用时长。":"将移除此配额和对应计时记录，其他拦截策略保留。")+(quotaPlan.mode==="preview"?" 此次操作仅在内存中演示。":"");
   if (quotaPlan.observe_only) byId("policy-note").textContent="将删除该观察项和对应的活跃时间记录。";
   byId("apply").textContent="确认"+verb;
   byId("apply").onclick=()=>{

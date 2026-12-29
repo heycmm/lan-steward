@@ -126,6 +126,7 @@ def run(args):
             if not args.baseline:
                 verify_compact(page,origin,card,width,mutations,errors,args.screenshots)
                 verify_reward_search(context.new_page(),origin)
+                verify_penalty(context.new_page(),origin,width,args.screenshots)
                 verify_rule_actions(context.new_page(),origin,width,args.screenshots)
                 verify_maintenance(context.new_page(),origin,width,args.screenshots)
             context.close()
@@ -367,6 +368,57 @@ def verify_rule_actions(page,origin,width,screenshots):
     page.close()
     print(f"{width}: scoped rules, domain folding, time controls and ambiguous IDs PASS")
 
+def verify_penalty(page, origin, width, screenshots):
+    plan=copy.deepcopy(PLAN)
+    plan["time_plans"]=True
+    item=plan["policies"][2]
+    day=item["state"]["day"]
+    tomorrow=time.strftime("%Y-%m-%d",time.gmtime(NOW+32*3600))
+    item.update(reason="daily",confirmed=True)
+    item["native"]["enabled"]=True
+    item["state"]["rewards"]=dict(penalties=[
+        dict(day=day,id="penalty-today",at=NOW-10,title="未按时休息",seconds=10800),
+        dict(day=tomorrow,id="penalty-next",at=NOW-5,title="晚睡",seconds=900)])
+    item["time_plan"]=dict(version="c"*64,apps=APPS,cap_seconds=3600,bonus_seconds=0,
+        daily_seconds=0,penalty_seconds=10800,tomorrow=tomorrow,tomorrow_daily_seconds=9900,
+        session_seconds=2100,restricted=False,boundary=0)
+    mutations=[]
+    mock(page,mutations,plan)
+    page.goto(origin+"/#overview")
+    card=page.locator('[data-policy="native-0"]')
+    expect(card).to_contain_text("全天剩余 00:00:00")
+    card.get_by_role("link",name="今日扣时 180 分钟").click()
+    expect(page.locator(".rw-balance")).to_contain_text("明日扣时 −15 分钟")
+    page.get_by_role("button",name="手动加时").click()
+    dialog=page.get_by_role("dialog")
+    expect(dialog.get_by_role("button",name="核对设置")).to_be_enabled()
+    dialog.get_by_role("button",name="取消").click()
+    page.get_by_role("button",name="惩罚扣时").click()
+    expect(dialog).to_contain_text("当天已无可扣分钟")
+    dialog.get_by_role("button",name="明天 "+tomorrow[5:]).click()
+    dialog.get_by_label("扣时原因").fill("未按时完成任务")
+    amount=dialog.get_by_role("spinbutton")
+    for invalid in ["0","1.5","166"]:
+        amount.fill(invalid)
+        expect(dialog.get_by_role("button",name="核对设置")).to_be_disabled()
+    amount.fill("15")
+    assert_layout(page)
+    if screenshots:
+        page.screenshot(path=str(pathlib.Path(screenshots)/f"penalty-{width}.png"))
+    dialog.get_by_role("button",name="核对设置").click()
+    expect(dialog).to_contain_text(tomorrow)
+    expect(dialog).to_contain_text("02:30:00")
+    dialog.get_by_role("button",name="返回修改").click()
+    dialog.get_by_role("button",name="取消").click()
+    page.get_by_role("button",name="记录",exact=True).click()
+    expect(page.locator(".rw-entry").first).to_contain_text("明天生效")
+    page.locator(".rw-entry").first.get_by_role("button",name="撤销").click()
+    expect(dialog).to_contain_text(tomorrow)
+    dialog.get_by_role("button",name="取消").click()
+    assert_layout(page)
+    assert not mutations, mutations
+    print(f"{width}: zero allowance, reward, scheduled deduction amount, cancel and history PASS")
+
 def verify_reward_search(page,origin):
     plan=copy.deepcopy(PLAN)
     plan["time_plans"]=True
@@ -379,7 +431,7 @@ def verify_reward_search(page,origin):
     mutations=[]
     mock(page,mutations,plan)
     page.goto(origin+"/#overview")
-    expect(page.locator("nav a")).to_have_text(["今日","设备","奖励","管理"])
+    expect(page.locator("nav a")).to_have_text(["今日","设备","奖惩","管理"])
     card=page.locator('[data-policy="native-0"]')
     expect(card.get_by_role("link",name="今日加时 +15 分钟")).to_be_visible()
     reading=card.locator(".compact-metrics").bounding_box()
@@ -387,12 +439,13 @@ def verify_reward_search(page,origin):
     assert reading["x"]+reading["width"] <= status["x"], "Status and bonus wrapped below the usage reading"
     assert_layout(page)
     card.locator(".compact-more").click()
-    expect(page.get_by_role("dialog").get_by_role("link",name="时段与奖励")).to_have_count(0)
+    expect(page.get_by_role("dialog").get_by_role("link",name="时段与奖惩")).to_have_count(0)
     page.get_by_role("dialog").get_by_role("button",name="关闭").click()
     card.get_by_role("link",name="今日加时 +15 分钟").click()
     expect(page.locator(".rw-selector")).to_contain_text("学习手机")
     expect(page.locator(".rw-selector select")).to_have_count(0)
     expect(page.get_by_role("button",name="设置计划")).to_have_count(0)
+    expect(page.get_by_role("button",name="惩罚扣时")).to_have_count(0)
     for tab in ["时段","记录"]:
         page.get_by_role("button",name=tab,exact=True).click()
         expect(page.locator(".rw-balance")).to_have_count(0)

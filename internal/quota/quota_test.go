@@ -82,12 +82,12 @@ func TestDailyAndRestCrossBeijingMidnight(t *testing.T) {
 	s = Sample(p, s, midnight-6, 500, true)
 	s = Sample(p, s, midnight-5, 500, true)
 	s = Confirm(p, s, midnight-5)
-	if Reason(p, s, midnight-5) != "rest" {
-		t.Fatal("longer break must outlast the daily limit")
+	if Reason(p, s, midnight-5) != "daily" || s.RestUntil != midnight {
+		t.Fatal("daily cap and break must expire together")
 	}
 	s = Tick(p, s, midnight)
-	if s.Used != 0 || s.RestUntil != midnight+15 || Reason(p, s, midnight+15) != "" {
-		t.Fatalf("cross-day break lost: %+v", s)
+	if s.Used != 0 || s.SessionUsed != 0 || s.RestUntil != 0 || Reason(p, s, midnight) != "" {
+		t.Fatalf("cross-day break retained: %+v", s)
 	}
 
 	p.SessionSeconds, p.RestSeconds, p.Clock = 0, 0, ""
@@ -99,6 +99,28 @@ func TestDailyAndRestCrossBeijingMidnight(t *testing.T) {
 	s = Sample(p, s, midnight-5, 500, true)
 	if Reason(p, s, midnight-1) != "daily" || Reason(p, s, midnight) != "" {
 		t.Fatal("daily limit did not expire at Beijing midnight")
+	}
+}
+
+func TestMidnightClearsSessionEvenWithoutDailyExhaustion(t *testing.T) {
+	p := testPolicy()
+	midnight := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC).Unix()
+	for _, prior := range []State{
+		{SessionUsed: 8, Deadline: midnight + 15, ElapsedActive: 4},
+		{SessionUsed: 8, Frozen: true},
+		{SessionUsed: 8, EstimatedSession: 3, EstimatedToday: 3},
+		{SessionUsed: p.SessionSeconds, Pending: true},
+		{SessionUsed: p.SessionSeconds, RestUntil: midnight + 50},
+	} {
+		prior.Day, prior.LastSample, prior.LastCharged = date(midnight-1), midnight-1, midnight-2
+		prior.Used, prior.Gaps = 10, 3
+		want := State{Day: "2027-01-01", Gaps: 3}
+		if got := Tick(p, prior, midnight); got != want || Confirm(p, prior, midnight+1) != want {
+			t.Fatalf("new day inherited session: %+v from %+v", got, prior)
+		}
+		if got := SampleInterval(p, prior, midnight+1, 3, 9000, true); got.Deadline != 0 || got.Used != 0 || got.LastSample != midnight+1 {
+			t.Fatalf("cross-day delta started a new session: %+v", got)
+		}
 	}
 }
 

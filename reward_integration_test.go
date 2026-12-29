@@ -187,9 +187,127 @@ func TestRewardEditsAndRestart(t *testing.T) {
 	if len(a.State.Rewards.Entries) != 2 {
 		t.Fatal("revoked rule triggered again")
 	}
+	deduct := map[string]any{"id": p.ID, "day": revoked.State.Day, "effective_day": revoked.TimePlan.Tomorrow, "title": "晚睡", "seconds": 600, "request_id": "next"}
+	request("penalty", deduct, 400)
+	deduct["if_match"] = revoked.TimePlan.Version
+	scheduled := request("penalty", deduct, 200)
+	request("penalty", deduct, 409)
+	deduct["if_match"] = scheduled.TimePlan.Version
+	request("penalty", deduct, 409)
+	if scheduled.TimePlan.TomorrowDaily != 3100 || scheduled.TimePlan.Daily != 4000 || scheduled.TimePlan.Penalty != 0 {
+		t.Fatal("tomorrow changed today's allowance", scheduled.TimePlan)
+	}
+	deduct["effective_day"], deduct["request_id"], deduct["seconds"] = revoked.State.Day, "now", 61
+	request("penalty", deduct, 409)
+	deduct["seconds"] = 600
+	lower := request("penalty", deduct, 200)
+	if lower.TimePlan.Daily != 3400 || lower.TimePlan.Penalty != 600 || lower.TimePlan.Bonus != 300 || lower.State.Used != 4 || lower.TimePlan.Session != 900 {
+		t.Fatal("deduction changed a reward, session or metered time", lower.TimePlan)
+	}
+	raw, err = os.ReadFile(quotaFile)
+	if err != nil || json.Unmarshal(raw, &disk) != nil || !reflect.DeepEqual(disk.Items[0].State.Rewards, lower.State.Rewards) {
+		t.Fatal("penalties missing from durable checkpoint", err)
+	}
+	undo := map[string]any{"id": p.ID, "if_match": lower.TimePlan.Version, "day": lower.State.Day, "penalty_id": "penalty-next"}
+	unscheduled := request("revoke-penalty", undo, 200)
+	if unscheduled.TimePlan.TomorrowDaily != p.DailySeconds || unscheduled.TimePlan.Daily != 3400 {
+		t.Fatal("revoking tomorrow changed today")
+	}
+	undo["if_match"] = unscheduled.TimePlan.Version
+	request("revoke-penalty", undo, 409)
+	undo["penalty_id"] = "penalty-now"
+	restored := request("revoke-penalty", undo, 200)
+	if restored.TimePlan.Daily != 4000 || restored.State.Used != 4 || restored.State.Rewards.Penalties[1].Revoked == 0 {
+		t.Fatal("today's daily limit was not restored")
+	}
 	t.Setenv("STEWARD_OBSERVE_ONLY", "true")
 	request("reward", target, 403)
+	request("penalty", deduct, 403)
+	request("revoke-penalty", undo, 403)
 	request("save", p, 409)
+}
+
+func TestPenaltyAcrossMidnightAndEnforcement(t *testing.T) {
+	p := nativeTestAllowance().Policy
+	at := time.Date(2026, 12, 31, 15, 59, 55, 0, time.UTC).Unix()
+	s := quota.Tick(p, quota.State{Used: 180, SessionUsed: 90}, at)
+	d := quota.Deduction{Key: "today", Day: s.Day, EffectiveDay: s.Day, Title: "延迟休息", Seconds: p.DailySeconds - 60}
+	invalid := d
+	invalid.EffectiveDay = "2027-01-02"
+	if got, err := quota.Deduct(p, s, at, invalid); err == nil || got != s {
+		t.Fatal("accepted a deduction after tomorrow")
+	}
+	inactive := p
+	inactive.Enabled = false
+	if got, err := quota.Deduct(inactive, s, at, d); err == nil || got != s {
+		t.Fatal("changed a disabled quota")
+	}
+	unbounded := p
+	unbounded.DailySeconds = 0
+	if got, err := quota.Deduct(unbounded, s, at, d); err == nil || got != s {
+		t.Fatal("changed a session-only policy")
+	}
+	lower, err := quota.Deduct(p, s, at, d)
+	if err != nil || quota.Reason(p, lower, at) != "daily" || lower.Used != s.Used || lower.SessionUsed != s.SessionUsed {
+		t.Fatal("exhausted daily limit not enforced", lower, err)
+	}
+	d.Key, d.EffectiveDay, d.Seconds = "next", "2027-01-01", p.DailySeconds
+	scheduled, err := quota.Deduct(p, lower, at, d)
+	if err != nil || len(lower.Rewards.Penalties) != 1 {
+		t.Fatal("failed to schedule a full-day deduction immutably", err)
+	}
+	d.Key, d.Seconds = "excess", 60
+	if got, err := quota.Deduct(p, scheduled, at, d); err == nil || got != scheduled {
+		t.Fatal("overdrew tomorrow's allowance")
+	}
+	day := quota.Restart(p, scheduled, at+5)
+	_, denied := scopeOf([]allowance{{Policy: p, State: day}}, at+5)
+	if day.Used != 0 || day.SessionUsed != 0 || quota.Limits(p, day).Daily != 0 || !denied[appKey{p.Clients[0], p.Apps[0]}] || quota.Reason(p, day, at+5) != "daily" {
+		t.Fatal("zero limit became unlimited after restart", day)
+	}
+	if _, err := quota.RevokePenalty(p, day, at+5, day.Day, "penalty-today"); err == nil {
+		t.Fatal("revoked an expired deduction")
+	}
+	d.Key, d.Seconds = "stale", 60
+	if _, err := quota.Deduct(p, day, at+5, d); err == nil {
+		t.Fatal("accepted previous day's edit")
+	}
+	g, err := quota.Give(p, day, at+6, quota.Award{Key: "read", Day: day.Day, Title: "阅读", Target: quota.Daily, Seconds: 300})
+	if err != nil || quota.Limits(p, g).Daily != 300 || quota.Reason(p, g, at+6) != "" {
+		t.Fatal("reward could not lift a zero allowance", err)
+	}
+	undo, err := quota.RevokePenalty(p, g, at+7, g.Day, "penalty-next")
+	if err != nil || quota.Limits(p, undo).Daily != p.DailySeconds+300 || g.Rewards.Penalties[1].Revoked != 0 {
+		t.Fatal("could not undo an active scheduled deduction independently", err)
+	}
+	after := quota.Tick(p, g, at+5+86400)
+	if quota.Limits(p, after).Daily != p.DailySeconds || len(after.Rewards.Penalties) != 2 {
+		t.Fatal("benefit or deduction leaked into the third day")
+	}
+}
+
+func TestFreshRewardAfterMidnightBreak(t *testing.T) {
+	p := nativeTestAllowance().Policy
+	p.Plan = rewardPlan()
+	midnight := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC).Unix()
+	active := observed{valid: true, payload: map[appKey]counts{{p.Clients[0], "Video"}: {connection: 10000}}}
+	a := allowance{Policy: p, State: quota.Sample(p, quota.State{}, midnight-5, 0, true)}
+	a, live := samplePolicy(a, active, midnight-4, activity{})
+	a, live = samplePolicy(a, active, midnight-3, live)
+	a.State = quota.Confirm(p, quota.Rest(p, a.State, midnight-2), midnight-2)
+	if a.State.RestUntil != midnight || quota.Limits(p, a.State).Bonus != 600 {
+		t.Fatal("missing prior day's award or break")
+	}
+	a.State = quota.Tick(p, a.State, midnight)
+	a, live = samplePolicy(a, active, midnight, live)
+	a, live = samplePolicy(a, active, midnight+1, live)
+	if a.State.SessionUsed != 1 || quota.Limits(p, a.State).Bonus != 0 || a.State.Rewards.Progress[0].Seconds != 1 {
+		t.Fatal("stale session or reward progress after midnight", a.State)
+	}
+	a, _ = samplePolicy(a, active, midnight+2, live)
+	if a.State.Used != 2 || quota.Limits(p, a.State).Session != p.SessionSeconds+600 || len(a.State.Rewards.Entries) != 2 {
+		t.Fatal("today's new qualifying samples did not earn a fresh session", a.State)
+	}
 }
 
 func TestFixedDeadlineAndBonusExpiry(t *testing.T) {
@@ -207,8 +325,12 @@ func TestFixedDeadlineAndBonusExpiry(t *testing.T) {
 		t.Fatal(undo, err)
 	}
 	midnight := quota.Restart(p, g, at+60)
-	if midnight.Deadline != s.Deadline || midnight.SessionUsed != 60 || quota.Limits(p, midnight).Bonus != 0 {
-		t.Fatal("expired bonus kept extending timer", midnight)
+	if midnight.Deadline != 0 || midnight.SessionUsed != 0 || quota.Limits(p, midnight).Bonus != 0 || midnight.Rewards.Entries[0].SessionEnded == 0 {
+		t.Fatal("expired session or bonus carried to the new day", midnight)
+	}
+	fresh := quota.Sample(p, midnight, at+61, 1000, true)
+	if fresh.Deadline != at+61+p.SessionSeconds {
+		t.Fatal("new day did not start with a full session", fresh)
 	}
 }
 

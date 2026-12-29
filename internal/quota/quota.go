@@ -118,25 +118,25 @@ func date(now int64) string {
 	return time.Unix(now, 0).In(beijing).Format(time.DateOnly)
 }
 
+// NextMidnight is the exclusive end of the quota day in Beijing.
+func NextMidnight(now int64) int64 {
+	return dayAt(now).midnight + daySeconds
+}
+
 // Tick advances wall-clock deadlines without manufacturing a traffic sample.
 // A backward clock correction must not grant a fresh daily allowance.
 func Tick(p Policy, s State, now int64) State {
+	today := date(now)
+	if s.Day != "" && today > s.Day {
+		// Only durable history and the diagnostic gap count span quota days.
+		s = resetProgress(endSessionBonus(s, now))
+		return State{Day: today, Rewards: s.Rewards, Gaps: s.Gaps}
+	}
 	if s.Deadline > 0 && p.Enabled {
 		s.SessionUsed = max(s.SessionUsed, Limits(p, s).Session-max(0, s.Deadline-now))
 	}
-	if today := date(now); s.Day == "" {
+	if s.Day == "" {
 		s.Day = today
-	} else if today > s.Day {
-		if exhausted(p, s) && !s.Pending && s.RestUntil == 0 {
-			s.SessionUsed, s.ElapsedActive, s.Deadline, s.Frozen = 0, 0, 0, false
-			s.EstimatedSession = 0
-		}
-		s = resetProgress(endSessionBonus(s, now))
-		s.Day, s.Used, s.LastCharged = today, 0, 0
-		if s.Deadline > 0 {
-			s.Deadline = now + max(0, Limits(p, s).Session-s.SessionUsed)
-		}
-		s.EstimatedToday = 0
 	} else if today < s.Day {
 		// A forward clock correction followed by a backward correction must
 		// not leave Day in the future and skip the next real midnight reset.
@@ -163,25 +163,17 @@ func Tick(p Policy, s State, now int64) State {
 	return s
 }
 
-// Reason returns the longer restriction. A simultaneous pending break still
-// needs Confirm even when the daily cap is the longer one.
+// A daily block lasts until midnight. A simultaneous pending break still
+// needs Confirm in case a same-day adjustment lifts the daily block.
 func Reason(p Policy, s State, now int64) string {
 	if !p.Enabled {
 		return ""
 	}
 	s = Tick(p, s, now)
-	until := s.RestUntil
-	if s.Pending {
-		until = now + p.RestSeconds
-	}
 	if exhausted(p, s) {
-		t := time.Unix(now, 0).In(beijing)
-		midnight := time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, beijing)
-		if until <= midnight.Unix() {
-			return "daily"
-		}
+		return "daily"
 	}
-	if until > now {
+	if s.Pending || s.RestUntil > now {
 		return "rest"
 	}
 	if blocked, _ := Schedule(p, now); blocked {
@@ -198,7 +190,7 @@ func interrupted(s State) State {
 	return s
 }
 
-// Restart preserves any absolute deadlines and discards the old traffic baseline.
+// Restart preserves same-day deadlines and discards the old traffic baseline.
 func Restart(p Policy, s State, now int64) State {
 	if p.Enabled && s.LastSample > 0 {
 		s = interrupted(s)
@@ -248,6 +240,12 @@ func sample(p Policy, s State, now, window, bytes int64, valid, fixed bool) Stat
 	if !valid || bytes < 0 || now <= 0 {
 		return interrupted(s)
 	}
+	// Tick may already have discarded the old baseline. A delta spanning
+	// midnight cannot start a fresh countdown or be attributed to today.
+	if date(now-window) != s.Day {
+		s.LastSample, s.Gap = now, false
+		return s
+	}
 	step := window
 	if fixed {
 		step = now - s.LastSample
@@ -259,18 +257,12 @@ func sample(p Policy, s State, now, window, bytes int64, valid, fixed bool) Stat
 			s.LastSample, s.Gap = now, false
 			return s
 		}
-		if s.LastSample == 0 || date(s.LastSample) != date(now) {
+		if s.LastSample == 0 {
 			step = 0
 		}
 	} else {
 		if s.LastSample > 0 && now-s.LastSample != window {
 			s = interrupted(s)
-			s.LastSample, s.Gap = now, false
-			return s
-		}
-		if s.LastSample > 0 && date(s.LastSample) != date(now) {
-			// A multi-second interval crossing midnight cannot be split
-			// safely between days; treat it as a fresh baseline.
 			s.LastSample, s.Gap = now, false
 			return s
 		}
@@ -379,13 +371,13 @@ func Rest(p Policy, s State, now int64) State {
 	return s
 }
 
-// Confirm starts the full break only after enforcement has been verified.
+// Confirm starts the break after verification, at most until midnight.
 // Repeated confirmations cannot move the end of an active break.
 func Confirm(p Policy, s State, now int64) State {
 	s = Tick(p, s, now)
 	if p.Enabled && s.Pending {
 		s = endSessionBonus(s, now)
-		s.Pending, s.RestUntil, s.LastSample = false, now+p.RestSeconds, 0
+		s.Pending, s.RestUntil, s.LastSample = false, min(now+p.RestSeconds, NextMidnight(now)), 0
 	}
 	return s
 }

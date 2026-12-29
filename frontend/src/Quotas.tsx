@@ -5,7 +5,7 @@ import { RulePicker, type RuleEntry, type RuleGroup } from "./RulePicker";
 import { RuleEditor } from "./RuleEditor";
 import {DeviceTarget,deviceLink} from "./DeviceTarget";
 import {UsageComparison, type State} from "./Overview";
-import {effectivePolicy, projectedSeconds, rewardLink, sessionLeft, todaySeconds, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
+import {effectivePolicy, isToday, projectedSeconds, rewardLink, sessionLeft, todaySeconds, type TimePlan, type PlanStatus, type Ledger} from "./timePlan";
 import { LiveTraffic, type TrafficMinute } from "./LiveTraffic";
 import "./quotas.css";
 
@@ -606,7 +606,10 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
   const remaining=left===null||p.clock==="elapsed"?left:Math.max(0,left-extra);
   const totalUsed=recorded===null?null:recorded+extra;
   const limit=!observe&&p.enabled&&p.daily_seconds>0&&totalUsed!==null?p.daily_seconds:0;
-  const dailyRemaining=limit&&totalUsed!==null?Math.max(0,limit-totalUsed):null;
+  const dailyRemaining=!observe&&p.enabled&&item.policy.daily_seconds>0&&totalUsed!==null?Math.max(0,limit-totalUsed):null;
+  const penalty=item.time_plan?.penalty_seconds??0;
+  const bonus=item.time_plan?.bonus_seconds??0;
+  const adjustments=[bonus?"+"+bonus/60:"",penalty?"−"+penalty/60:""].filter(Boolean).join(" / ");
   const stale=reason==="rest" && s.rest_until>0 && s.rest_until<=now;
   const applied=!!reason && !preview && !conflict && confirmed && !stale;
   const native=item.native;
@@ -703,10 +706,10 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
           <span className={classState}>{status}</span>
           {totalUsed!==null&&!extra&&!!s.estimated_today&&<small>含估算</small>}
           {plan.time_plans&&!observe&&!conflict&&totalUsed!==null&&item.time_plan&&
-            (!!item.time_plan.bonus_seconds||!!p.plan?.rules?.length||!!p.plan?.windows?.length||item.time_plan.restricted)&&
+            (!!adjustments||!!p.plan?.rules?.length||!!p.plan?.windows?.length||item.time_plan.restricted)&&
             <a className="compact-text compact-earned" href={rewardLink(item)}
-               aria-label={item.time_plan.bonus_seconds?"今日加时 +"+item.time_plan.bonus_seconds/60+" 分钟":undefined}>
-              <Gift size={15} aria-hidden/>{item.time_plan.bonus_seconds?"+"+item.time_plan.bonus_seconds/60+" 分钟":item.time_plan.restricted?"时段禁用":p.plan?.rules?.length?"奖励进度":"使用时段"}
+               aria-label={penalty?"今日扣时 "+penalty/60+" 分钟"+(bonus?"，加时 "+bonus/60+" 分钟":""):bonus?"今日加时 +"+bonus/60+" 分钟":undefined}>
+              <Gift size={15} aria-hidden/>{adjustments?adjustments+" 分钟":item.time_plan.restricted?"时段禁用":p.plan?.rules?.length?"奖励进度":"使用时段"}
             </a>}
         </div>
       </div>
@@ -742,10 +745,10 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
         <TrafficDetails item={item} plan={plan} now={now}/>
         <SessionReport item={item} plan={plan} now={now}/>
         {native&&<TrialReport native={native} now={now}/>}
-        {!observe&&<p>{p.session_seconds ? (p.clock==="elapsed"?"固定倒计时":enforce?"按会话估算":"按活跃时间")+" · 休息 "+p.rest_seconds/60+" 分钟":p.daily_seconds?"仅限每日总额":"仅按时段控制"}
+        {!observe&&<p>{p.session_seconds ? (p.clock==="elapsed"?"固定倒计时":enforce?"按会话估算":"按活跃时间")+" · 休息 "+p.rest_seconds/60+" 分钟":item.policy.daily_seconds?"仅限每日总额":"仅按时段控制"}
           {!enforce && (!item.activity || plan.sample_seconds!==1 || preview || plan.meter==="off") && " · 阈值 "+p.threshold_bps.toLocaleString("zh-CN")+" 字节/秒"}
-          {p.daily_seconds>0 && " · 每日 "+elapsed(p.daily_seconds)}
-          {running && remaining!==null && remaining>0 && " · 预计 "+at(s.deadline)+" 开始休息"}
+          {item.policy.daily_seconds>0 && " · 今日总额 "+elapsed(p.daily_seconds)}
+          {running && remaining!==null && remaining>0 && (isToday(item,s.deadline)?" · 预计 "+at(s.deadline)+" 开始休息":" · 零点重置本段")}
           {reason==="rest" && s.rest_until>now && " · "+at(s.rest_until)+" 休息结束"}</p>}
       </details>
     </section>}
@@ -972,7 +975,7 @@ export function Today({devices,initialClient,initialPolicy,notify,state,nativeCl
         {observe?<p>该观察项和已记录的活跃时长将被删除。</p>:confirming.action==="resume"?<>
           <p>只结束原定于 {at(confirming.item.state.rest_until)} 到期的这次休息。保留今日已用时长 {elapsed(confirming.item.state.used)}。</p>
           <p>下次所选应用的流量达标时开始新一段计时。{confirming.item.native?"每日上限与其他爱快策略仍然生效。":"每日上限、手动拦截和分类暂停仍然生效。"}</p>
-        </>:<p>{confirming.action==="rest"?"所选应用将休息 "+confirming.item.policy.rest_seconds/60+" 分钟，保留今日已用时长。":"这条配额及其用时记录将被移除，其他策略保留。"}</p>}
+        </>:<p>{confirming.action==="rest"?"所选应用将休息 "+confirming.item.policy.rest_seconds/60+" 分钟，最晚到北京时间零点。保留今日已用时长。":"这条配额及其用时记录将被移除，其他策略保留。"}</p>}
         {confirming.item.native?<NativeScope native={confirming.item.native}/>:<ScopeLink apps={confirming.item.policy.apps}/>}
         {preview&&<p>仅在当前预览中生效。</p>}
       </div>

@@ -71,7 +71,7 @@ func settlePlayback(item allowance, before quota.State, prev, live activity, now
 		live.anchor, live.PendingSeconds = 0, 0
 		return item, live
 	}
-	crossed := before.LastSample > 0 && !sameBeijingDay(before.LastSample, now)
+	crossed := prev.end > 0 && !sameBeijingDay(prev.end, now)
 	if crossed {
 		live.anchor, live.PendingSeconds = 0, 0
 		live.LastEstimate, live.LastEstimateAt = 0, 0

@@ -210,8 +210,11 @@ func (s *service) commitEdit(change quotaChange) error {
 		return errors.New("找不到配额，请刷新")
 	}
 	n := s.timerFor(p.ID)
+	if pos >= 0 {
+		next[pos].State = quota.Tick(next[pos].Policy, next[pos].State, now)
+	}
 	if change.version != "" && (pos < 0 || change.version != planVersion(next[pos], n)) {
-		return errors.New("配额、应用范围或奖励记录已变化，请刷新后重新核对")
+		return errors.New("配额、应用范围或奖惩记录已变化，请刷新后重新核对")
 	}
 	if pos >= 0 && action == "save" {
 		old := next[pos]
@@ -222,7 +225,10 @@ func (s *service) commitEdit(change quotaChange) error {
 			return errors.New("修改时段或奖励需要提供当前配额版本，请刷新")
 		}
 		if !slices.Equal(old.Policy.Clients, p.Clients) && (old.Policy.Plan != nil || old.State.Rewards != nil) {
-			return errors.New("已配置计划或有奖励记录，请为其他设备单独创建配额")
+			return errors.New("已配置计划或有奖惩记录，请为其他设备单独创建配额")
+		}
+		if p.DailySeconds == 0 && (old.State.PenaltySeconds(old.State.Day) > 0 || old.State.PenaltySeconds(quota.Tomorrow(now)) > 0) {
+			return errors.New("取消每日总额前请先撤销今天和明天的扣时")
 		}
 		if old.Conflict && !reflect.DeepEqual(old.Policy.Plan, p.Plan) {
 			return errors.New("设备身份冲突，请先核对地址")
@@ -259,16 +265,21 @@ func (s *service) commitEdit(change quotaChange) error {
 			next[pos].State = quota.Reconfigure(old.Policy, p, old.State, now)
 			next[pos].Policy = p
 		}
-	case "reward", "revoke":
+	case "reward", "revoke", "penalty", "revoke-penalty":
 		a := next[pos]
 		if observeOnly() || a.Conflict || change.version == "" || n != nil && !n.view.Confirmed {
-			return errors.New("仅可为身份和限制状态已核对的正式配额调整奖励")
+			return errors.New("仅可为身份和限制状态已核对的正式配额调整奖惩")
 		}
 		var err error
-		if action == "reward" {
+		switch action {
+		case "reward":
 			next[pos].State, err = quota.Give(a.Policy, a.State, now, change.award)
-		} else {
-			next[pos].State, err = quota.Revoke(a.Policy, a.State, now, change.award.Day, change.revokeID)
+		case "revoke":
+			next[pos].State, err = quota.Revoke(a.Policy, a.State, now, change.day, change.revokeID)
+		case "penalty":
+			next[pos].State, err = quota.Deduct(a.Policy, a.State, now, change.deduction)
+		case "revoke-penalty":
+			next[pos].State, err = quota.RevokePenalty(a.Policy, a.State, now, change.day, change.revokeID)
 		}
 		if err != nil {
 			return err
@@ -314,7 +325,7 @@ func (s *service) commitEdit(change quotaChange) error {
 		n.meter = nativeMeter{}
 		n.nextPoll = time.Time{}
 	}
-	if action == "save" || action == "delete" || action == "reward" || action == "revoke" {
+	if action != "resume" && action != "rest" {
 		delete(q.sessions, p.ID)
 		delete(q.activity, p.ID)
 	}

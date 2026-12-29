@@ -13,14 +13,16 @@ import (
 
 type timePlanView struct {
 	quota.Totals
-	Version    string   `json:"version"`
-	Apps       []string `json:"apps"`
-	Cap        int64    `json:"cap_seconds"`
-	Restricted bool     `json:"restricted"`
-	Boundary   int64    `json:"boundary"`
+	Version       string   `json:"version"`
+	Apps          []string `json:"apps"`
+	Cap           int64    `json:"cap_seconds"`
+	Tomorrow      string   `json:"tomorrow"`
+	TomorrowDaily int64    `json:"tomorrow_daily_seconds"`
+	Restricted    bool     `json:"restricted"`
+	Boundary      int64    `json:"boundary"`
 }
 
-// Pin edits to the policy, the enrolled app selection and issued grants.
+// Pin edits to the policy, the enrolled apps and the adjustment history.
 // Advancing the normal counter or a goal's progress must not close an editor.
 func planVersion(a allowance, n *nativeTimer) string {
 	var pin string
@@ -28,14 +30,17 @@ func planVersion(a allowance, n *nativeTimer) string {
 		pin = n.Rule.Fingerprint
 	}
 	var entries []quota.Grant
+	var penalties []quota.Penalty
 	if a.State.Rewards != nil {
 		entries = a.State.Rewards.Entries
+		penalties = a.State.Rewards.Penalties
 	}
 	b, err := json.Marshal(struct {
-		Policy  quota.Policy
-		Scope   string
-		Entries []quota.Grant
-	}{a.Policy, pin, entries})
+		Policy    quota.Policy
+		Scope     string
+		Entries   []quota.Grant
+		Penalties []quota.Penalty `json:",omitempty"`
+	}{a.Policy, pin, entries, penalties})
 	if err != nil {
 		slog.Error("cannot encode the quota version, disabling plan edits", "error", err)
 		return ""
@@ -78,7 +83,12 @@ func rewardApps(p quota.Policy, n *nativeTimer, idx *index) []string {
 func planView(a allowance, n *nativeTimer, idx *index, now int64) *timePlanView {
 	p := a.Policy
 	restricted, boundary := quota.Schedule(p, now)
-	return &timePlanView{Totals: quota.Limits(p, a.State), Version: planVersion(a, n), Apps: rewardApps(p, n, idx), Cap: quota.BonusCap(p), Restricted: restricted, Boundary: boundary}
+	tomorrow := quota.Tomorrow(now)
+	return &timePlanView{
+		Totals: quota.Limits(p, a.State), Version: planVersion(a, n), Apps: rewardApps(p, n, idx),
+		Cap: quota.BonusCap(p), Restricted: restricted, Boundary: boundary,
+		Tomorrow: tomorrow, TomorrowDaily: max(0, p.DailySeconds-a.State.PenaltySeconds(tomorrow)),
+	}
 }
 
 func validateRewardApps(p quota.Policy, apps []string) error {
@@ -93,12 +103,14 @@ func validateRewardApps(p quota.Policy, apps []string) error {
 }
 
 type quotaChange struct {
-	action   string
-	policy   quota.Policy
-	until    int64
-	version  string
-	award    quota.Award
-	revokeID string
+	action    string
+	policy    quota.Policy
+	until     int64
+	version   string
+	award     quota.Award
+	deduction quota.Deduction
+	day       string
+	revokeID  string
 }
 
 func readChange(action string, d *json.Decoder) (quotaChange, error) {
@@ -131,17 +143,36 @@ func readChange(action string, d *json.Decoder) (quotaChange, error) {
 			return change, errors.New("请提供配额、版本、今天的日期和奖励明细")
 		}
 		change.policy.ID, change.version, change.award = input.ID, input.Version, input.Award
-	case "revoke":
+	case "penalty":
 		var input struct {
 			ID      string `json:"id"`
 			Version string `json:"if_match"`
-			Day     string `json:"day"`
-			GrantID string `json:"grant_id"`
+			quota.Deduction
 		}
-		if d.Decode(&input) != nil || input.ID == "" || input.Version == "" || input.Day == "" || input.GrantID == "" {
-			return change, errors.New("请核对撤销奖励的配额、日期和记录编号")
+		if d.Decode(&input) != nil || input.ID == "" || input.Version == "" || input.Day == "" || input.EffectiveDay == "" {
+			return change, errors.New("请提供配额、版本、今天的日期和扣时生效日期")
 		}
-		change.policy.ID, change.version, change.award.Day, change.revokeID = input.ID, input.Version, input.Day, input.GrantID
+		change.policy.ID, change.version, change.deduction = input.ID, input.Version, input.Deduction
+	case "revoke", "revoke-penalty":
+		var input struct {
+			ID        string `json:"id"`
+			Version   string `json:"if_match"`
+			Day       string `json:"day"`
+			GrantID   string `json:"grant_id"`
+			PenaltyID string `json:"penalty_id"`
+		}
+		if d.Decode(&input) != nil || input.ID == "" || input.Version == "" || input.Day == "" {
+			return change, errors.New("请核对撤销奖惩的配额、日期和记录编号")
+		}
+		change.policy.ID, change.version, change.day = input.ID, input.Version, input.Day
+		switch {
+		case action == "revoke" && input.GrantID != "" && input.PenaltyID == "":
+			change.revokeID = input.GrantID
+		case action == "revoke-penalty" && input.PenaltyID != "" && input.GrantID == "":
+			change.revokeID = input.PenaltyID
+		default:
+			return change, errors.New("请提供与撤销操作匹配的唯一记录编号")
+		}
 	case "resume":
 		var input struct {
 			ID    string `json:"id"`

@@ -241,6 +241,7 @@ func (s *service) destinations(items []allowance, now int64) ([]meter.Pair, []le
 	// Preserve the last unambiguous targets for enforcement only. A retained
 	// expired DNS answer is never used to bill fresh traffic.
 	holds := map[appKey]int64{}
+	midnight := quota.NextMidnight(now)
 	for _, a := range items {
 		if !a.Policy.Enabled || a.Conflict {
 			continue
@@ -252,11 +253,12 @@ func (s *service) destinations(items []allowance, now int64) ([]meter.Pair, []le
 		if a.State.Pending {
 			until = max(until, now+a.Policy.RestSeconds+5)
 		}
+		until = min(until, midnight)
 		if blocked, boundary := quota.Schedule(a.Policy, now); blocked {
 			until = max(until, boundary)
 		}
 		if a.Policy.DailySeconds > 0 && a.State.Used >= quota.Limits(a.Policy, a.State).Daily {
-			until = max(until, ((now+28800)/86400+1)*86400-28800)
+			until = max(until, midnight)
 		}
 		if until > now {
 			for _, client := range a.Policy.Clients {
