@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -31,9 +32,10 @@ var beijing = time.FixedZone("北京时间", 8*3600)
 
 type counters struct{ Queries, Refused int64 }
 type state struct {
-	Clients []string
-	Client  string
-	Rows    []counters
+	GatewayRevision string `json:"gateway_revision"`
+	Clients         []string
+	Client          string
+	Rows            []counters
 }
 type quota struct {
 	Plan   *limits.Balance `json:"time_plan"`
@@ -69,10 +71,11 @@ type updates struct {
 	Jobs     []job
 }
 type snapshot struct {
-	dns   counters
-	q     quotas
-	rules updates
-	at    time.Time
+	gatewayRevision string
+	dns             counters
+	q               quotas
+	rules           updates
+	at              time.Time
 }
 
 func client(socket string) *http.Client {
@@ -119,6 +122,7 @@ func collect(parent context.Context, c *http.Client) (snapshot, error) {
 	if len(first.Clients) == 0 || len(first.Clients) > 256 || first.Clients[0] != first.Client {
 		return s, errors.New("设备统计结构不完整")
 	}
+	s.gatewayRevision = first.GatewayRevision
 	for i, ip := range first.Clients {
 		item := first
 		if i > 0 {
@@ -126,6 +130,9 @@ func collect(parent context.Context, c *http.Client) (snapshot, error) {
 			if err != nil {
 				return s, err
 			}
+		}
+		if item.GatewayRevision != first.GatewayRevision {
+			return s, errors.New("网关版本已变化")
 		}
 		if item.Client != ip || item.Rows == nil {
 			return s, errors.New("设备统计已变化")
@@ -257,6 +264,9 @@ func subscription(u updates) string {
 	}
 	return "任务缺失"
 }
+
+var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
 func summary(s, prior snapshot) string {
 	health := "异常"
 	if s.q.Healthy {
@@ -303,8 +313,14 @@ func summary(s, prior snapshot) string {
 			delta = fmt.Sprintf("%d", s.dns.Queries-prior.dns.Queries)
 		}
 	}
+	// This is the gateway's identity, never the logger's own build.
+	revision := "未标记"
+	if commitID.MatchString(s.gatewayRevision) {
+		revision = s.gatewayRevision[:12]
+	}
 	parts := []string{
 		fmt.Sprintf("计量 %s · 距采样 %s", health, age),
+		"网关版本 " + revision,
 		fmt.Sprintf("DNS 今日总数 %d · 新增 %s · 拦截 %d", s.dns.Queries, delta, s.dns.Refused),
 	}
 	if len(s.q.Policies) == 0 {

@@ -10,6 +10,28 @@ export interface Device {
 
 export type Notify = (message:string) => void
 
+// The private HTTP console may not have access to the Clipboard API.
+export async function copyText(value:string):Promise<boolean> {
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(value)
+      return true
+    }
+  } catch { /* fall back to a user-initiated selection */ }
+  const field = document.createElement('textarea')
+  field.value = value
+  field.readOnly = true
+  field.style.position = 'fixed'
+  field.style.opacity = '0'
+  const host = document.querySelector('dialog[open]') || document.body
+  const focused = document.activeElement as HTMLElement | null
+  host.append(field)
+  field.select()
+  try { return document.execCommand('copy') }
+  catch { return false }
+  finally { field.remove(); focused?.focus() }
+}
+
 async function fetchData<T>(path:string, init:RequestInit):Promise<T> {
   const ctrl=new AbortController()
   const timer=window.setTimeout(()=>ctrl.abort(),path==='/api/advise'?35000:16000)

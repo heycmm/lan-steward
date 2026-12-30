@@ -57,6 +57,9 @@ STATE = dict(client=IPS[0], clients=IPS, native_clients=[IPS[1]], lan_access=Tru
     warning="", demo=False, preview=False, revision=1, blocked=[], mapped=len(APPS))
 INVENTORY = dict(gateway="192.0.2.250", captured=NOW, devices=DEVICES)
 RELEASE = dict(version="2.1.1", size=18961905, sha256="a"*64, notes=["测试用安装包元数据"])
+VERSION = dict(gateway_revision="0123456789abcdef0123456789abcdef01234567",
+    console_revision="abcdef0123456789abcdef0123456789abcdef01",
+    gateway_status="healthy", server_time=1800000000, sample_age_seconds=1, clients=["private"])
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args): pass
 
@@ -71,7 +74,7 @@ def mock(page, mutations, plan):
             return
         data = {
             "/auth/session":dict(authenticated=True, username="QA", expires=NOW+3600, download=True),
-            "/api/quotas":plan, "/api/catalog":CATALOG,
+            "/api/quotas":plan, "/api/catalog":CATALOG, "/api/version":VERSION,
             "/admin/devices":INVENTORY, "/admin/android":RELEASE,
             "/admin/logs":dict(lines=[]),
         }
@@ -668,7 +671,34 @@ def verify_compact(page,origin,card,width,mutations,errors,screenshots):
     page.get_by_role("link",name="管理",exact=True).click()
     expect(page.locator(".settings-list a")).to_have_count(4)
     expect(page.locator('a[href="#android"]')).to_have_count(1)
+    version = page.get_by_role("region",name="运行版本")
+    expect(version.locator("code")).to_have_text(["0123456789ab","abcdef012345"])
+    expect(version).to_contain_text("计量正常")
+    expect(version).to_contain_text("查询时距采样 1 秒")
+    expect(version).to_contain_text("北京时间 16:00:00")
+    assert_layout(page)
     capture("manage")
+    version.get_by_role("button",name="复制版本信息").click()
+    expected = f"网关版本 {VERSION['gateway_revision']}\n控制台版本 {VERSION['console_revision']}\n计量正常\n北京时间 2027-01-15 16:00:00\n查询时距采样 1 秒"
+    page.wait_for_function("text => window.qaCopied === text",arg=expected)
+    refresh = version.get_by_role("button", name="刷新运行版本")
+    for state, label in [("unavailable","网关未连接"), ("unsupported","旧版网关")]:
+        page.route("**/api/version",lambda route:route.fulfill(json=dict(VERSION,gateway_status=state)),times=1)
+        refresh.click()
+        expect(version).to_contain_text(label)
+        expect(version.locator("code")).to_have_text(["abcdef012345"])
+        expect(version).not_to_contain_text("距采样")
+    page.route("**/api/version",lambda route:route.fulfill(json=dict(gateway_status="preview")),times=1)
+    refresh.click()
+    expect(version.locator("dd")).to_have_text(["未标记","未标记"])
+    page.route("**/api/version",lambda route:route.fulfill(status=502,body="private"),times=1)
+    refresh.click()
+    expect(version).to_contain_text("暂时无法读取版本")
+    expect(version).not_to_contain_text("private")
+    expect(version.get_by_role("button",name="复制版本信息")).to_have_count(0)
+    refresh.click()
+    expect(version).to_contain_text("计量正常")
+    print(f"{width}: gateway and console builds, copy, refresh, old gateway, unavailable, unmarked, recovery PASS")
     page.get_by_role("link",name="网络详情").click()
     expect(page.get_by_role("heading",name="转发路径")).to_be_visible()
     expect(page.locator(".compact-policy")).to_have_count(0)

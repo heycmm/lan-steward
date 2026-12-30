@@ -1,6 +1,6 @@
 "use strict";
 /** @typedef {{category:string, queries:number, high:boolean, refused:number, until:number, apps:string[]}} Row */
-/** @typedef {{demo:boolean, preview:boolean, model:boolean, client:string, clients:string[], rows:Row[], budget:number, total:number, mapped:number, updated:string, warning:string, blocked:string[], upstream:string, dns:string, source:string, revision:number, version:string}} Snapshot */
+/** @typedef {{demo:boolean, preview:boolean, model:boolean, client:string, clients:string[], rows:Row[], budget:number, total:number, mapped:number, updated:string, warning:string, blocked:string[], upstream:string, dns:string, source:string, revision:number, version:string, gateway_revision?:string}} Snapshot */
 /** @typedef {{name:string,category:string,subcategory:string,id?:number}} Entry */
 /** @typedef {{entries:Entry[],domains:Record<string,string[]>,version:string}} Catalog */
 /** @param {string} id */
@@ -122,7 +122,9 @@ function renderMode() {
 
 function render() {
   renderMode();
-  byId("context").textContent = state.demo || state.preview ? "模拟设备与请求计数，不接管网络。" : "只管理所选设备的普通 DNS 查询。";
+  const context = state.demo || state.preview ? "模拟设备与请求计数，不接管网络。" : "只管理所选设备的普通 DNS 查询。";
+  const build = state.gateway_revision && /^[0-9a-f]{40}$/.test(state.gateway_revision) ? state.gateway_revision.slice(0, 12) : "未标记";
+  byId("context").textContent = context + " 网关版本 " + build;
   for (const id of ["device","target"]) {
     byId(id).replaceChildren(...state.clients.map((ip,i) => new Option(simulated() ? (["家庭平板","办公电脑"][i] || "模拟设备")+" · "+ip : ip,ip)));
     byId(id).value = state.client;

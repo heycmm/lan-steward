@@ -20,7 +20,8 @@ check:
 	sh -n tests/lan-access-lab.sh
 
 build:
-	CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath -buildvcs=false -o dist/lan-steward .
+	@rev=; if test -e .git && changes=$$(git status --porcelain) && test -z "$$changes"; then rev=$$(git rev-parse --verify HEAD); fi; \
+	CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath -buildvcs=false -ldflags="$${rev:+-X main.buildRevision=$$rev}" -o dist/lan-steward .
 
 demo:
 	go run . demo

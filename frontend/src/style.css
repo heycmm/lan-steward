@@ -73,6 +73,13 @@ svg{flex-shrink:0}
 .primary-nav a[aria-current]{background:var(--tint);color:var(--brand);font-weight:700}
 .update-dot{position:absolute;top:6px;right:12px;width:8px;height:8px;background:var(--berry);border-radius:50%}
 .management{max-width:720px;margin:auto}
+.versions header,.versions footer{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.versions header{justify-content:space-between;margin-top:-6px}
+.versions dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;margin:10px 0 14px}
+.versions dt,.versions small,.versions p{color:var(--muted)}
+.versions dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.versions code{font:600 14px ui-monospace,monospace;user-select:all}
+.versions footer{border-top:1px solid var(--border);padding-top:12px}
 .menu-icon,.settings-account>span{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:13px;color:var(--brand);background:var(--tint)}
 a:is([href="#network"],[href="#logs"]) .menu-icon{color:var(--good);background:var(--mint)}
 a[href="#android"] .menu-icon{color:var(--berry);background:var(--blush)}
