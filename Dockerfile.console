@@ -33,7 +33,9 @@ RUN STEWARD_TEST_PUBLISHED_DIR=/tmp/stable-fixture /tmp/console-tests -test.v -t
 USER root
 ARG TARGETOS
 ARG TARGETARCH
-RUN GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o /out/console ./cmd/console
+ARG STEWARD_REVISION
+RUN if [ -n "$STEWARD_REVISION" ]; then test "${#STEWARD_REVISION}" -eq 40 && echo "$STEWARD_REVISION" | grep -Eq '^[0-9a-f]{40}$' || exit 1; fi && \
+    GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -buildvcs=false -ldflags="-s -w${STEWARD_REVISION:+ -X main.buildRevision=$STEWARD_REVISION}" -o /out/console ./cmd/console
 
 FROM ${RUNTIME_IMAGE}
 RUN mkdir /sessions && chmod 700 /sessions && chown 10001:10001 /sessions

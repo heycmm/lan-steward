@@ -29,7 +29,7 @@ func TestPrivateSummary(t *testing.T) {
 			if who == "" {
 				who = "192.0.2.1"
 			}
-			fmt.Fprintf(w, `{"client":"%s","clients":["192.0.2.1","192.0.2.2"],"rows":[{"queries":70,"refused":4,"category":"SECRET_HOSTNAME"}]}`, who)
+			fmt.Fprintf(w, `{"gateway_revision":"0123456789abcdef0123456789abcdef01234567","client":"%s","clients":["192.0.2.1","192.0.2.2"],"rows":[{"queries":70,"refused":4,"category":"SECRET_HOSTNAME"}]}`, who)
 		case "/api/quotas":
 			fmt.Fprint(w, `{"mode":"gateway","meter":"packet","healthy":true,"last_sample":1980000000,"error":"SECRET_CONFIG","policies":[{"policy":{"apps":["SECRET_APP"],"enabled":true,"daily_seconds":7200,"session_seconds":90,"clock":"elapsed"},"state":{"used":85,"deadline":1980000123,"gaps":2},"reason":""},{"policy":{"enabled":true},"state":{"rest_until":1980000050},"reason":"rest","confirmed":true}]}`)
 		case "/api/updates":
@@ -54,6 +54,15 @@ func TestPrivateSummary(t *testing.T) {
 	old.at = s.at.Add(-time.Second)
 	line := summary(s, old)
 	t.Log(line)
+	if !strings.Contains(line, " | 网关版本 0123456789ab | ") {
+		t.Fatal("missing gateway build")
+	}
+	for _, invalid := range []string{"", "0123456789ab", "0123456789ab\nSECRET"} {
+		s.gatewayRevision = invalid
+		if text := summary(s, old); !strings.Contains(text, "网关版本 未标记") || strings.Contains(text, "SECRET") {
+			t.Fatal("invalid build in log")
+		}
+	}
 	for _, token := range []string{"DNS 今日总数 140", "新增 10", "拦截 8", "00:01:25/02:00:00", "分段倒计时 00:01:58", "休息剩余 00:00:45", "距采样 5 秒", "缺口 2 次", "版本 2026121201", "订阅 成功"} {
 		if !strings.Contains(line, token) {
 			t.Error("Missing", token)

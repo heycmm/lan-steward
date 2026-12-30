@@ -14,7 +14,9 @@ ENV CGO_ENABLED=1
 RUN go test -count=1 ./... && go vet ./...
 ARG TARGETOS
 ARG TARGETARCH
-RUN GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -tags netgo,osusergo -trimpath -buildvcs=false -ldflags="-s -w" -o /out/lan-steward .
+ARG STEWARD_REVISION
+RUN if [ -n "$STEWARD_REVISION" ]; then test "${#STEWARD_REVISION}" -eq 40 && echo "$STEWARD_REVISION" | grep -Eq '^[0-9a-f]{40}$' || exit 1; fi && \
+    GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -tags netgo,osusergo -trimpath -buildvcs=false -ldflags="-s -w${STEWARD_REVISION:+ -X main.buildRevision=$STEWARD_REVISION}" -o /out/lan-steward .
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o /out/lan-status ./cmd/lan-status
 RUN set -eu; mkdir -p /out/licenses; cp "$(go env GOROOT)/LICENSE" /out/licenses/go; \
     for name in github.com/miekg/dns golang.org/x/net golang.org/x/sync golang.org/x/sys; do \

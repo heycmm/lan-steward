@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Gift, ChartNoAxesColumn, Check, ChevronDown, ChevronRight, Coffee, Copy, Ellipsis, Monitor, Pause, Pencil, Play, Plus, Search, Timer, Trash2, X } from "lucide-react";
-import { duration as elapsed, message as errorText, fmt, request, post, type Device } from "./shared";
+import { copyText, duration as elapsed, message as errorText, fmt, request, post, type Device } from "./shared";
 import { RulePicker, type RuleEntry, type RuleGroup } from "./RulePicker";
 import { RuleEditor } from "./RuleEditor";
 import {DeviceTarget,deviceLink} from "./DeviceTarget";
@@ -669,17 +669,7 @@ function Summary({item,plan,devices,now,busy,edit,toggleEnabled,confirm,ordinal}
   async function copyAddresses(){
     const value=p.clients.join("\n");
     if(!value)return;
-    let ok=false;
-    try{if(navigator.clipboard){await navigator.clipboard.writeText(value);ok=true}}catch{/* HTTP consoles may lack Clipboard API */}
-    if(!ok){
-      const field=document.createElement("textarea");field.value=value;field.readOnly=true;
-      field.style.position="fixed";field.style.opacity="0";
-      const host=document.querySelector("dialog[open]")||document.body;
-      const focused=document.activeElement as HTMLElement|null;
-      host.append(field);field.select();
-      try{ok=document.execCommand("copy")}catch{/* provide exact address for manual copy */}
-      field.remove();focused?.focus();
-    }
+    const ok=await copyText(value);
     setCopied(ok?"已复制": "请在下方选择地址复制");
   }
   const classState="lsq-state"+(reason||conflict||!preview&&!timing.healthy?" lsq-warning":!enforce&&!batch&&p.enabled&&s.last_charged===s.last_sample&&s.last_sample>0&&freshSample(timing,now)?" lsq-good":"");

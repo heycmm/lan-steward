@@ -1,0 +1,3 @@
+# The two release archives contain different source subsets.
+/version.go export-subst
+/cmd/console/version.go export-subst

@@ -19,6 +19,9 @@ import (
 var assets embed.FS
 
 type status struct {
+	// The program build is independent of the rule catalog's Version and Revision.
+	GatewayRevision string `json:"gateway_revision,omitempty"`
+
 	NativeClients []string  `json:"native_clients,omitempty"`
 	LANAccess     bool      `json:"lan_access"`
 	Blocked       []string  `json:"blocked"`
@@ -57,6 +60,9 @@ func send(w http.ResponseWriter, value any) {
 
 func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
+		send(w, versionFor(s.usageView()))
+	})
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		client := r.URL.Query().Get("client")
 		if client == "" && len(s.cfg.Clients) > 0 {
@@ -69,7 +75,7 @@ func (s *service) handler() http.Handler {
 		s.mu.Lock()
 		idx, warning := s.index, s.warning
 		s.mu.Unlock()
-		send(w, status{NativeClients: s.nativeClients(), LANAccess: s.cfg.LANAccess, Blocked: s.blockedApps(client), Upstream: s.cfg.Upstream, DNS: s.cfg.DNS,
+		send(w, status{GatewayRevision: gatewayRevision(), NativeClients: s.nativeClients(), LANAccess: s.cfg.LANAccess, Blocked: s.blockedApps(client), Upstream: s.cfg.Upstream, DNS: s.cfg.DNS,
 			Source: idx.data.Source, Version: idx.version, Revision: idx.data.Document.Revision,
 			Demo: s.demo, Preview: s.preview, Clients: s.cfg.Clients, Client: client, Rows: s.summary(client, time.Now()), Model: s.model.Endpoint != "", Budget: s.cfg.Budget, Warning: warning, Updated: idx.data.Updated, Total: len(idx.data.Entries), Mapped: len(idx.domains)})
 	})

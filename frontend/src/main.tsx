@@ -12,6 +12,7 @@ import {NativeScope,Today,uniquePolicyIDs} from './Quotas'
 import {DeviceTarget} from './DeviceTarget'
 import {Maintenance} from './Maintenance'
 import {DomainBlocks} from './DomainBlocks'
+import {RuntimeVersion} from './RuntimeVersion'
 
 const allLinks=[
   {id:'overview',name:'今日',icon:LayoutDashboard},
@@ -170,6 +171,7 @@ function Console({session,signOut,notify}:{session:Session;signOut:()=>void;noti
             {session.download&&<a href="#android"><span className="menu-icon"><Smartphone size={20}/></span>
               {release.available?'更新安卓应用':'安卓应用'}{release.file?.version&&<small>{release.file.version}</small>}<ChevronRight size={18}/></a>}
           </section>
+          <RuntimeVersion notify={notify}/>
           <section className="panel settings-account">
             <span>{session.username[0].toUpperCase()}</span><strong>{session.username}</strong>
             <button onClick={signOut}><LogOut size={18}/>退出登录</button>

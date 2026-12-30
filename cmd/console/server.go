@@ -311,6 +311,8 @@ func (s *consoleServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && p == "/api/version":
+		s.version(w, r)
 	case !post && (p == "/admin/android" || p == "/downloads/"+apkName || p == "/downloads/ikuai-nexus.apk"):
 		s.android(w, r)
 	case r.Method == http.MethodGet && (p == "/admin/devices" || p == "/admin/logs" || p == "/admin/catalog") || post && p == "/admin/devices/rename":

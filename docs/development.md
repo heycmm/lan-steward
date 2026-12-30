@@ -29,12 +29,26 @@ make build
 
 在仓库根目录运行。主镜像编译网关和 Linux 采集器。管理页镜像单独执行 Go 控制台测试、TypeScript 检查和 Vite 构建。两份 Dockerfile 各自限制构建上下文。
 
+发布时从确定的提交分别执行 `git archive`。仓库的 `.gitattributes` 让 Git 在导出 `version.go` 和 `cmd/console/version.go` 时分别写入完整提交号。必须传入提交对象，直接导出树对象不会填充版本。无需把 `.git` 复制进镜像。若从工作区直接构建，只有在确认工作区与指定提交一致时才传入 `STEWARD_REVISION`。
+
 ```sh
-docker build -t lan-steward:local .
-docker build -f Dockerfile.console -t lan-steward-console:local .
+revision=
+if changes=$(git status --porcelain) && test -z "$changes"; then
+  revision=$(git rev-parse --verify HEAD)
+fi
+docker build --build-arg STEWARD_REVISION="$revision" -t lan-steward:local .
+docker build --build-arg STEWARD_REVISION="$revision" -f Dockerfile.console -t lan-steward-console:local .
 ```
 
 只开发 React 时，使用 Node.js 24 和 npm 在 [frontend](../frontend) 下运行 `npm ci` 和 `npm run build`。登录、会话、来源校验和网关代理由管理服务实现，单独启动 Vite 无法验证完整路径。
+
+## 核对运行版本
+
+登录后打开「管理 → 运行版本」。网关和控制台分别显示各自程序所带的提交号前 12 位。点复制可取回完整提交号、计量状态和时间。逐项与本次发布回执核对，两个服务可以独立更新。未标记的本地构建显示「未标记」。按分钟生成的运行日志也会记录网关上报的短提交号。
+
+管理页的 `GET /api/version` 需登录，返回 `gateway_revision`、`console_revision`、`gateway_status` 及可用的 `server_time`、`sample_age_seconds`。时间为网关查询时的 Unix 秒，距采样为该时刻与最后一次采样的秒差，零表示同秒。计量状态沿用 `/api/quotas` 的判定。旧网关返回 404 或 405 时显示「旧版网关」，连接失败时保留控制台版本。此接口不拉取远端主线，也不判断有无新版。
+
+网关内嵌页和日志读取 `/api/state.gateway_revision`。原有的 `version` 和 `revision` 仍用于规则数据。控制台的 `/healthz` 只供控制台存活探测。
 
 ## 隔离测试
 
